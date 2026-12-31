@@ -3663,6 +3663,10 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot #trNow .item { margin: 0; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #trRoot #trNow img { pointer-events: none; }
 #trRoot .item.in-now { display: none; }
+/* The now playing card fills with forest green as you watch */
+#trRoot #trNow .item { border-color: #14532d; isolation: isolate; }
+#trRoot #trNow .item .now-bar { top: 0; bottom: 0; height: auto; background: #14532d; z-index: -1; }
+#trRoot #trNow .item .s { color: #d4d4d8; }
 </style>
 </head>
 <body>
