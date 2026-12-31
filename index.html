@@ -3628,9 +3628,10 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #reelChoose.sorting button.on::after { content: " ✓"; }
 
 /* ---------- where to watch ---------- */
-#epSheet .ep-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-#epSheet .ep-acts:not(:has(button:not([hidden]))) { display: none; }
-#epSheet #epWhere { display: flex; align-items: center; justify-content: flex-end; width: 40px; height: 28px; margin: -4px 0; padding: 0; background: none; border: 0; }
+#epSheet .ep-tags { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+#epSheet .ep-tags .ep-chips { flex: 1; min-width: 0; margin: 0; }
+#epSheet .ep-tags:not(:has(.ep-chips:not(:empty), #epWhere:not([hidden]))) { display: none; }
+#epSheet #epWhere { display: flex; align-items: center; justify-content: flex-end; flex: none; width: 40px; height: 28px; margin: -4px 0 -4px auto; padding: 0; background: none; border: 0; }
 #epSheet #epWhere[hidden] { display: none; }
 #epSheet #epWhere::before { content: ""; box-sizing: border-box; width: 30px; height: 20px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 16' fill='none' stroke='%238a8a93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1' y='1' width='16' height='11' rx='2'/%3E%3Cpath d='M7.5 4.2l4 2.3-4 2.3zM5.5 15h7'/%3E%3C/svg%3E") center / 13px 12px no-repeat; }
 #reelWhere { position: fixed; inset: 0; z-index: 900; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.6); touch-action: none; font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif; animation: epFade 0.2s ease both; }
@@ -10187,8 +10188,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       <div class="ep-hero"><img id="epStill" alt="" hidden><div class="ep-hero-blur" aria-hidden="true"></div></div>
       <div class="ep-show" id="epShow"></div>
       <div class="ep-title"><h2 id="epName"></h2></div>
-      <div class="ep-line"><div class="ep-meta" id="epMeta"></div><div class="ep-acts"><button type="button" id="epWatch" hidden></button><button type="button" id="epWhere" aria-label="Where to watch" hidden></button></div></div>
-      <div class="ep-chips" id="epChips"></div>
+      <div class="ep-line"><div class="ep-meta" id="epMeta"></div><button type="button" id="epWatch" hidden></button></div>
+      <div class="ep-tags"><div class="ep-chips" id="epChips"></div><button type="button" id="epWhere" aria-label="Where to watch" hidden></button></div>
       <p id="epOverview"></p>
       <button type="button" class="reel-checkin" id="epCheckin" hidden></button>
       <div id="epCast"></div>
@@ -10713,7 +10714,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   }
   /* The little TV shows only when there's somewhere to watch */
   function whereButton(x) {
-    if (!x.tmdb || x.isEpisode) return Promise.resolve();
+    /* Not for a film you already own */
+    if (!x.tmdb || x.isEpisode || x.owned) return Promise.resolve();
     const paint = list => {
       if (sheetFor !== x) return;
       x.where = list;
@@ -11063,7 +11065,6 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     $("epAll").hidden = !x.tmdb;
     $("epAll").textContent = "Writers & awards";
     drawCast();
-    whereButton(x);
     /* The small number is every time you've seen the film, any copy */
     if (get(AUTH_KEY) && x.tmdb) watched().then(() => { if (sheetFor === x) setCount(w, playsOf(x.tmdb)); }, () => {});
   }
@@ -11071,7 +11072,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const m = window.reelLibrary.movie(id);
     if (!m) return;
     const mine = openShell({ owned: id, type: "movie", tmdb: Number(m.tmdbId) || 0 });
-    await Promise.all([within(1000, whereButton(mine)), pictures(m.backdrop || m.poster || "", (m.cast || []).map(a => ({ img: a.profile || "" }))), m.logo ? within(1500, loadLogo(sheetFor, m.logo)) : null]);
+    await Promise.all([pictures(m.backdrop || m.poster || "", (m.cast || []).map(a => ({ img: a.profile || "" }))), m.logo ? within(1500, loadLogo(sheetFor, m.logo)) : null]);
     if (sheetFor !== mine) return;
     fillOwned();
     reveal0();
