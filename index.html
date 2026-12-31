@@ -3626,6 +3626,21 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot [data-view="upnext"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #reelChoose.sorting button.on { color: var(--emerald, #4ade80); }
 #reelChoose.sorting button.on::after { content: " ✓"; }
+
+/* ---------- where to watch ---------- */
+#epSheet .ep-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+#epSheet .ep-acts:not(:has(button:not([hidden]))) { display: none; }
+#epSheet #epWhere { display: flex; align-items: center; justify-content: flex-end; width: 40px; height: 28px; margin: -4px 0; padding: 0; background: none; border: 0; }
+#epSheet #epWhere[hidden] { display: none; }
+#epSheet #epWhere::before { content: ""; box-sizing: border-box; width: 30px; height: 20px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(255, 255, 255, 0.06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 16' fill='none' stroke='%238a8a93' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1' y='1' width='16' height='11' rx='2'/%3E%3Cpath d='M7.5 4.2l4 2.3-4 2.3zM5.5 15h7'/%3E%3C/svg%3E") center / 13px 12px no-repeat; }
+#reelWhere { position: fixed; inset: 0; z-index: 900; display: flex; align-items: flex-end; justify-content: center; background: rgba(0, 0, 0, 0.6); touch-action: none; font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif; animation: epFade 0.2s ease both; }
+#reelWhere .rw-panel { box-sizing: border-box; width: 100%; max-width: 720px; padding: 10px 16px calc(18px + env(safe-area-inset-bottom, 0px)); background: #0a0a0a; border: 1px solid var(--border-strong); border-bottom: 0; border-radius: 24px 24px 0 0; animation: epUp 0.32s cubic-bezier(0.32, 0.72, 0, 1) both; transition: transform 0.2s ease; }
+#reelWhere .rw-grab { display: block; width: 38px; height: 4px; margin: 0 auto 18px; border-radius: 4px; background: var(--border-strong); }
+#reelWhere .rw-logos { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
+#reelWhere .rw-logos img { width: 48px; height: 48px; border-radius: 12px; }
+#reelWhere .rw-by { margin-top: 14px; text-align: center; font-size: 10px; color: #62626b; }
+#reelWhere.closing { animation: epFadeOut 0.25s ease both; }
+#reelWhere.closing .rw-panel { animation: epDown 0.25s ease both; }
 </style>
 </head>
 <body>
@@ -10172,7 +10187,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       <div class="ep-hero"><img id="epStill" alt="" hidden><div class="ep-hero-blur" aria-hidden="true"></div></div>
       <div class="ep-show" id="epShow"></div>
       <div class="ep-title"><h2 id="epName"></h2></div>
-      <div class="ep-line"><div class="ep-meta" id="epMeta"></div><button type="button" id="epWatch" hidden></button></div>
+      <div class="ep-line"><div class="ep-meta" id="epMeta"></div><div class="ep-acts"><button type="button" id="epWatch" hidden></button><button type="button" id="epWhere" aria-label="Where to watch" hidden></button></div></div>
       <div class="ep-chips" id="epChips"></div>
       <p id="epOverview"></p>
       <button type="button" class="reel-checkin" id="epCheckin" hidden></button>
@@ -10676,6 +10691,66 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     return data;
   }
 
+  /* Where a movie or show is streaming in the US (JustWatch's data, by way of TMDB) */
+  const streams = new Map();
+  async function streaming(type, tmdb) {
+    const id = `${type}/${tmdb}`, hit = streams.get(id);
+    if (hit && Date.now() - hit.at < 3600000) return hit.list;
+    const key = (localStorage.getItem("cinevault_tmdb_key_v1") || "").trim();
+    if (!key) return [];
+    const bearer = key.startsWith("eyJ") || key.length > 50 || key.includes(".");
+    const res = await fetch(`https://api.themoviedb.org/3/${id}/watch/providers${bearer ? "" : "?api_key=" + encodeURIComponent(key)}`, bearer ? { headers: { Authorization: `Bearer ${key}` } } : {});
+    if (!res.ok) return [];
+    const us = ((await res.json()).results || {}).US || {};
+    /* Subscriptions and free services only: nothing to rent or buy */
+    const seen = new Set();
+    const list = [...(us.flatrate || []), ...(us.free || []), ...(us.ads || [])]
+      .filter(p => p.logo_path && !seen.has(p.provider_id) && seen.add(p.provider_id))
+      .sort((a, b) => a.display_priority - b.display_priority)
+      .map(p => ({ name: p.provider_name, logo: `https://image.tmdb.org/t/p/w92${p.logo_path}` }));
+    streams.set(id, { at: Date.now(), list });
+    return list;
+  }
+  /* The little TV shows only when there's somewhere to watch */
+  function whereButton(x) {
+    if (!x.tmdb || x.isEpisode) return Promise.resolve();
+    const paint = list => {
+      if (sheetFor !== x) return;
+      x.where = list;
+      $("epWhere").hidden = !list.length;
+    };
+    const hit = streams.get(`${x.type}/${x.tmdb}`);
+    if (hit) paint(hit.list);
+    return streaming(x.type, x.tmdb).then(paint, () => {});
+  }
+  function closeWhere() { document.getElementById("reelWhere")?.remove(); }
+  function showWhere() {
+    const x = sheetFor;
+    if (!x || !x.where || !x.where.length) return;
+    closeWhere();
+    const box = document.createElement("div");
+    box.id = "reelWhere";
+    box.innerHTML = `<div class="rw-panel" role="dialog" aria-modal="true" aria-label="Where to watch"><span class="rw-grab"></span><div class="rw-logos">${x.where.map(p => `<img src="${esc(p.logo)}" alt="${esc(p.name)}" title="${esc(p.name)}">`).join("")}</div><div class="rw-by">Data by JustWatch</div></div>`;
+    document.body.appendChild(box);
+    const panel = box.firstElementChild;
+    const away = () => { box.classList.add("closing"); setTimeout(() => box.remove(), 260); };
+    box.addEventListener("click", e => { if (e.target === box) away(); });
+    /* Pull it down to put it away; the card underneath stays put */
+    let from = null, by = 0;
+    box.addEventListener("touchstart", e => { from = e.touches[0].clientY; by = 0; panel.style.transition = "none"; }, { passive: true });
+    box.addEventListener("touchmove", e => {
+      if (from === null) return;
+      e.preventDefault();
+      by = Math.max(0, e.touches[0].clientY - from);
+      panel.style.transform = `translateY(${by}px)`;
+    }, { passive: false });
+    box.addEventListener("touchend", () => {
+      from = null;
+      panel.style.transition = "";
+      if (by > 50) away(); else panel.style.transform = "";
+    });
+  }
+
   /* Watch history as "type/tmdbId" -> when last watched */
   let seenCache = null, seenAt = 0;
   async function watched() {
@@ -10879,6 +10954,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     $("epStill").classList.remove("ready");
     $("epStill").removeAttribute("src");
     $("epWatch").hidden = true;
+    $("epWhere").hidden = true;
+    closeWhere();
     $("epMenu").hidden = true;
     $("epCheckin").hidden = true;
     delete $("epCheckin").dataset.checkin;
@@ -10986,6 +11063,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     $("epAll").hidden = !x.tmdb;
     $("epAll").textContent = "Writers & awards";
     drawCast();
+    whereButton(x);
     /* The small number is every time you've seen the film, any copy */
     if (get(AUTH_KEY) && x.tmdb) watched().then(() => { if (sheetFor === x) setCount(w, playsOf(x.tmdb)); }, () => {});
   }
@@ -10993,7 +11071,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const m = window.reelLibrary.movie(id);
     if (!m) return;
     const mine = openShell({ owned: id, type: "movie", tmdb: Number(m.tmdbId) || 0 });
-    await Promise.all([pictures(m.backdrop || m.poster || "", (m.cast || []).map(a => ({ img: a.profile || "" }))), m.logo ? within(1500, loadLogo(sheetFor, m.logo)) : null]);
+    await Promise.all([within(1000, whereButton(mine)), pictures(m.backdrop || m.poster || "", (m.cast || []).map(a => ({ img: a.profile || "" }))), m.logo ? within(1500, loadLogo(sheetFor, m.logo)) : null]);
     if (sheetFor !== mine) return;
     fillOwned();
     reveal0();
@@ -11027,7 +11105,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       /* An episode borrows its show's logo */
       const logo = !window.reelLibrary ? null : !isEpisode ? loadLogo(mine, window.reelLibrary.pickLogo(d.images))
         : tmdbTitle("tv", tmdb).then(s => loadLogo(mine, window.reelLibrary.pickLogo(s.images)), () => {});
-      await Promise.all([history && within(1500, history), pictures(still, mine.cast), logo && within(1500, logo)]);
+      await Promise.all([within(1000, whereButton(mine)), history && within(1500, history), pictures(still, mine.cast), logo && within(1500, logo)]);
       if (sheetFor !== mine) return;
       showStill(still);
       /* An episode card is laid out like its show's: logo, facts, then the episode's name */
@@ -11427,6 +11505,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   }
 
   function closeSheet() {
+    closeWhere();
     if ($("epSheet").hidden) return;
     sheetFor = null;
     if ($("epSheet").classList.contains("wait")) {
@@ -11445,6 +11524,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const x = sheetFor;
     if (!x) return;
     if (hit("#epWatch")) return toggleWatch();
+    if (hit("#epWhere")) return showWhere();
     if (hit("#epMenu")) return cardMenu();
     if (hit(".ep-showall")) { x.all = true; return drawCast(); }
     if (hit(".ep-awards-head")) { const a = $("epMore").querySelector("#epAwards"); a.hidden = !a.hidden; return; }
@@ -11595,6 +11675,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     setTimeout(() => { busy = false; then(); }, 250);
   }
   function hideSheet() {
+    closeWhere();
     sheetFor = null;
     clearTimeout(closeTimer);
     $("epSheet").hidden = true;
