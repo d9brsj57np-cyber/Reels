@@ -3652,10 +3652,9 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 
 /* ---------- watching now ---------- */
 #trRoot .item { position: relative; overflow: hidden; }
-#trRoot .item .now-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--emerald, #4ade80); transform-origin: left; animation: nowRun var(--dur) linear var(--delay) both; pointer-events: none; }
-@keyframes nowRun { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+#trRoot .item .now-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--emerald, #4ade80); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 1s linear; pointer-events: none; }
 #epSheet #epCast { position: relative; }
-#epSheet #epCast.now::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 3px; border-radius: 3px; background: var(--emerald, #4ade80); box-shadow: 0 0 8px rgba(74, 222, 128, 0.55); transform-origin: left; animation: nowRun var(--dur) linear var(--delay) both; pointer-events: none; }
+#epSheet #epCast.now::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 3px; border-radius: 3px; background: var(--emerald, #4ade80); box-shadow: 0 0 8px rgba(74, 222, 128, 0.55); transform-origin: left; transform: scaleX(var(--p, 0)); transition: transform 1s linear; pointer-events: none; }
 /* ---------- line between search and the Trakt tabs ---------- */
 #trRoot #trApp { border-top: 1px solid rgba(74, 222, 128, 0.26); padding-top: 14px; }
 #trRoot #trNow { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid rgba(74, 222, 128, 0.26); }
@@ -3666,6 +3665,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 /* The now playing card fills with forest green as you watch */
 #trRoot #trNow .item { border-color: #14532d; isolation: isolate; }
 #trRoot #trNow .item .now-bar { top: 0; bottom: 0; height: auto; background: #14532d; z-index: -1; }
+#trRoot #trNow .item { display: block; padding: 0; }
+#trRoot #trNow .open { display: block; width: 100%; padding: 0; text-align: left; }
+#trRoot #trNow .still { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; background: #0f1210; }
+#trRoot #trNow .txt { display: block; position: relative; isolation: isolate; padding: 10px 60px 11px 12px; }
+#trRoot #trNow .check { position: absolute; right: 12px; bottom: 16px; }
 #trRoot #trNow .item .s { color: #d4d4d8; }
 </style>
 </head>
@@ -10856,10 +10860,9 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const open = check.closest(".item")?.querySelector(".open")?.dataset;
     return !!now && !!open && (now.key === "episode/" + Number(check.dataset.ep) || now.key === `ep/${open.tmdb}/${open.season}/${open.episode}`);
   };
-  const runFor = (el, now) => {
-    el.style.setProperty("--dur", `${(now.until - now.start) / 1000}s`);
-    el.style.setProperty("--delay", `${(now.start - Date.now()) / 1000}s`);
-  };
+  /* Progress is worked out from the clock each time, so it stays right after the phone sleeps */
+  const runFor = (el, now) => el.style.setProperty("--p", Math.min(1, Math.max(0, (Date.now() - now.start) / (now.until - now.start))));
+  const leftText = now => { const m = Math.max(0, Math.ceil((now.until - Date.now()) / 60000)); return `${m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`} left · Ends ${clock(now.until)}`; };
   /* On the movie's own card, the line above the cast is the progress bar */
   function paintSheetNow() {
     const now = checkedIn(), x = sheetFor, line = $("epCast");
@@ -10885,10 +10888,10 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const [kind, a, b, c] = now.key.split("/");
     if (kind === "movie") {
       const d = await tmdbTitle("movie", Number(a));
-      return { title: d.title, year: String(d.release_date || "").slice(0, 4), runtime: d.runtime || 0, poster: d.poster_path || "" };
+      return { title: d.title, year: String(d.release_date || "").slice(0, 4), runtime: d.runtime || 0, wide: d.backdrop_path || d.poster_path || "" };
     }
     const [show, ep] = await Promise.all([tmdbTitle("tv", Number(a)), tmdbEpisode(Number(a), Number(b), Number(c)).catch(() => null)]);
-    return { title: show.name, epName: (ep && ep.name) || "", poster: show.poster_path || "" };
+    return { title: show.name, epName: (ep && ep.name) || "", wide: (ep && ep.still_path) || show.backdrop_path || "" };
   }
   function drawNow(now) {
     if (now && now.key.startsWith("episode/")) {
@@ -10897,7 +10900,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       if (open && open.tmdb) { now.key = `ep/${open.tmdb}/${open.season}/${open.episode}`; keep(now); }
     }
     const usable = now && now.start && !now.key.startsWith("episode/");
-    if (!usable || !now.title) {
+    if (!usable || !now.title || now.wide === undefined) {
       nowBox.textContent = "";
       if (usable && !asking.has(now.start)) {
         asking.add(now.start);
@@ -10913,8 +10916,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     if (nowBox.firstElementChild?.dataset.at === String(now.start)) return true;
     const [kind, tmdb, season, number] = now.key.split("/"), movie = kind === "movie";
     const sub = (movie ? [now.year, now.runtime ? runtime(now.runtime) : ""] : [`S${Number(season)} · E${Number(number)}`, now.epName])
-      .concat(`Ends ${clock(now.until)}`).filter(Boolean).join(" · ");
-    nowBox.innerHTML = `<div class="item" data-at="${Number(now.start)}"><button type="button" class="open" data-type="${movie ? "movie" : "tv"}" data-tmdb="${Number(tmdb)}"${movie ? "" : ` data-season="${Number(season)}" data-episode="${Number(number)}"`}><img class="poster" alt="" ${now.poster ? `src="${IMG}w185${esc(now.poster)}"` : ""}><span class="txt"><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span></span></button>${movie ? "" : '<button type="button" class="check" data-now aria-label="Finish or cancel check-in">✓</button>'}<i class="now-bar" role="img" aria-label="Watching now"></i></div>`;
+      .filter(Boolean).join(" · ");
+    nowBox.innerHTML = `<div class="item" data-at="${Number(now.start)}"><button type="button" class="open" data-type="${movie ? "movie" : "tv"}" data-tmdb="${Number(tmdb)}"${movie ? "" : ` data-season="${Number(season)}" data-episode="${Number(number)}"`}>${now.wide ? `<img class="still" alt="" src="${IMG}w780${esc(now.wide)}">` : '<span class="still"></span>'}<span class="txt"><i class="now-bar" role="img" aria-label="Watching now"></i><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span><span class="s left">${esc(leftText(now))}</span></span></button>${movie ? "" : '<button type="button" class="check" data-now aria-label="Finish or cancel check-in">✓</button>'}</div>`;
     runFor(nowBox.querySelector(".now-bar"), now);
     return true;
   }
@@ -10929,6 +10932,16 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     /* When it ends, Trakt has it in your history: fetch the next episode */
     nowTimer = setTimeout(() => { paintNow(); freshAt = 0; if (view === "upnext" && get(AUTH_KEY)) update(); }, now.until - Date.now() + 60000);
   }
+  function tick() {
+    const now = checkedIn();
+    if (document.hidden || !now || !now.start) return;
+    const bar = nowBox.querySelector(".now-bar"), left = nowBox.querySelector(".left"), line = $("epCast");
+    if (bar) runFor(bar, now);
+    if (left) left.textContent = leftText(now);
+    if (line && line.classList.contains("now")) runFor(line, now);
+  }
+  setInterval(tick, 1000);
+  document.addEventListener("visibilitychange", tick);
   new MutationObserver(paintNow).observe($("trList"), { childList: true, subtree: true });
 
   /* Finish early, or cancel: hold the card, or tap its check */
