@@ -3651,8 +3651,12 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 
 /* ---------- watching now ---------- */
 #trRoot .item { position: relative; overflow: hidden; }
-#trRoot .item .now-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--emerald, #4ade80); transform-origin: left; animation: nowRun linear both; pointer-events: none; }
+#trRoot .item .now-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--emerald, #4ade80); transform-origin: left; animation: nowRun var(--dur) linear var(--delay) both; pointer-events: none; }
 @keyframes nowRun { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+#epSheet #epCast { position: relative; }
+#epSheet #epCast.now::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 3px; border-radius: 3px; background: var(--emerald, #4ade80); box-shadow: 0 0 8px rgba(74, 222, 128, 0.55); transform-origin: left; animation: nowRun var(--dur) linear var(--delay) both; pointer-events: none; }
+/* ---------- line between search and the Trakt tabs ---------- */
+#trRoot #trApp { border-top: 1px solid rgba(74, 222, 128, 0.26); padding-top: 14px; }
 </style>
 </head>
 <body>
@@ -10831,9 +10835,57 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const open = check.closest(".item")?.querySelector(".open")?.dataset;
     return !!now && !!open && (now.key === "episode/" + Number(check.dataset.ep) || now.key === `ep/${open.tmdb}/${open.season}/${open.episode}`);
   };
+  const runFor = (el, now) => {
+    el.style.setProperty("--dur", `${(now.until - now.start) / 1000}s`);
+    el.style.setProperty("--delay", `${(now.start - Date.now()) / 1000}s`);
+  };
+  /* On the movie's own card, the line above the cast is the progress bar */
+  function paintSheetNow() {
+    const now = checkedIn(), x = sheetFor, line = $("epCast");
+    const want = now && now.start && x && !x.isEpisode && now.key === "movie/" + x.tmdb ? String(now.start) : "";
+    if ((line.dataset.at || "") === want) return;
+    line.classList.remove("now");
+    delete line.dataset.at;
+    if (!want) return;
+    runFor(line, now);
+    void line.offsetWidth;
+    line.dataset.at = want;
+    line.classList.add("now");
+  }
+  /* A movie you're checked in to sits at the top of Up Next */
+  const asking = new Set();
+  function movieNow(now) {
+    const list = $("trList"), had = list.querySelector(".now-movie");
+    const tmdb = now && now.start && view === "upnext" && now.key.startsWith("movie/") ? Number(now.key.slice(6)) : 0;
+    if (!tmdb || !now.title) {
+      had?.remove();
+      /* Look up its name and poster once, and keep them with the check-in */
+      if (tmdb && !asking.has(now.start)) {
+        asking.add(now.start);
+        tmdbTitle("movie", tmdb).then(d => {
+          const c = checkedIn();
+          if (!c || c.start !== now.start) return;
+          localStorage.setItem(CHECKIN_KEY, JSON.stringify({ ...c, title: d.title, year: String(d.release_date || "").slice(0, 4), runtime: d.runtime || 0, poster: d.poster_path || "" }));
+          paintNow();
+        }, () => asking.delete(now.start));
+      }
+      return false;
+    }
+    if (had && had.dataset.at === String(now.start)) return false;
+    had?.remove();
+    const el = document.createElement("div");
+    el.className = "item now-movie";
+    el.dataset.at = now.start;
+    const sub = [now.year, now.runtime ? runtime(now.runtime) : "", `Ends ${clock(now.until)}`].filter(Boolean).join(" · ");
+    el.innerHTML = `<button type="button" class="open" data-type="movie" data-tmdb="${tmdb}"><img class="poster" alt="" ${now.poster ? `src="${IMG}w185${esc(now.poster)}"` : ""}><span class="txt"><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span></span></button><i class="now-bar" role="img" aria-label="Watching now"></i>`;
+    runFor(el.lastElementChild, now);
+    list.prepend(el);
+    return true;
+  }
   function paintNow() {
     const now = checkedIn();
-    let drawn = false;
+    paintSheetNow();
+    let drawn = movieNow(now);
     $("trList").querySelectorAll("button[data-ep]").forEach(check => {
       const item = check.closest(".item"), bar = item.querySelector(".now-bar");
       const want = now && now.start && onRow(now, check) ? String(now.start) : "";
@@ -10845,8 +10897,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       el.dataset.at = want;
       el.setAttribute("aria-label", "Watching now");
       el.setAttribute("role", "img");
-      el.style.animationDuration = `${(now.until - now.start) / 1000}s`;
-      el.style.animationDelay = `${(now.start - Date.now()) / 1000}s`;
+      runFor(el, now);
       item.appendChild(el);
       drawn = true;
     });
@@ -11010,6 +11061,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     $("epStill").removeAttribute("src");
     $("epWatch").hidden = true;
     $("epWhere").hidden = true;
+    $("epCast").classList.remove("now");
+    delete $("epCast").dataset.at;
     closeWhere();
     $("epMenu").hidden = true;
     $("epCheckin").hidden = true;
@@ -11060,6 +11113,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       ? `<div class="ep-note ep-label">Cast</div>${x.all && n > 16 ? '<input type="search" class="ep-filter" placeholder="Filter actor or character" autocomplete="off">' : ""}<div class="ep-grid">${shown.map(face).join("")}</div>${n > shown.length ? `<button type="button" class="ep-showall">Show all ${n}</button>` : ""}`
       : '<div class="ep-note">No cast credited.</div>';
     reveal($("epCast"));
+    paintSheetNow();
   }
   $("epSheet").addEventListener("input", e => {
     if (!e.target.matches(".ep-filter")) return;
