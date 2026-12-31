@@ -66,6 +66,40 @@ export async function check(env, today) {
   }
   return list.length;
 }
+// Which of your services stream a title (the list lives in STORE, not in this file)
+async function onMine(env, item, services) {
+  const d = await tmdb(env, "/" + item.t + "/" + item.id + "/watch/providers");
+  if (!d) return null;
+  const us = (d.results || {}).US || {};
+  const all = [...(us.flatrate || []), ...(us.free || []), ...(us.ads || [])].map(p => p.provider_name.toLowerCase());
+  return services.find(s => all.some(n => n.startsWith(s.toLowerCase()))) || "";
+}
+// A batch an hour keeps inside the free plan's limit; anything that has newly arrived waits for 9 AM
+export async function scan(env) {
+  const data = await env.STORE.get("phone", "json"), services = await env.STORE.get("services", "json");
+  if (!data || !data.watch || !services) return;
+  const state = await env.STORE.get("watch", "json") || { cursor: 0, seen: {}, queue: [] };
+  if (state.cursor >= data.watch.length) return;
+  for (const item of data.watch.slice(state.cursor, state.cursor + 40)) {
+    const now = await onMine(env, item, services), id = item.t + "." + item.id;
+    if (now === null) continue;
+    if (now && state.seen[id] === "") state.queue.push({ title: "Now streaming", body: item.name + " is on " + now, open: id });
+    state.seen[id] = now;
+  }
+  state.cursor += 40;
+  await env.STORE.put("watch", JSON.stringify(state));
+}
+// Sends what the scans found, then starts the next day's round
+export async function morning(env) {
+  const data = await env.STORE.get("phone", "json"), state = await env.STORE.get("watch", "json");
+  if (!data || !state) return;
+  const q = state.queue, list = q.slice(0, 3);
+  if (q.length > 3) list[2] = { title: "Now streaming", body: q.slice(2).map(m => m.body).join(", "), open: "" };
+  for (const m of list) await push(env, data.sub, m);
+  state.queue = [];
+  state.cursor = 0;
+  await env.STORE.put("watch", JSON.stringify(state));
+}
 export default {
   async fetch(request, env) {
     const cors = { "Access-Control-Allow-Origin": APP, "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, DELETE" };
@@ -83,17 +117,20 @@ export default {
       try { host = new URL(b.sub.endpoint).hostname; } catch {}
       if (!host.endsWith(".push.apple.com") && host !== "fcm.googleapis.com") return reply({ error: "subscription" }, 400);
       const shows = (b.shows || []).slice(0, 40).filter(s => Number(s.id)).map(s => ({ id: Number(s.id), name: String(s.name).slice(0, 80) }));
-      const data = JSON.stringify({ sub: { endpoint: b.sub.endpoint, keys: b.sub.keys }, shows });
+      const old = await env.STORE.get("phone", "json");
+      const watch = Array.isArray(b.watch) ? b.watch.slice(0, 900).filter(w => Number(w.id)).map(w => ({ t: w.t === "tv" ? "tv" : "movie", id: Number(w.id), name: String(w.name).slice(0, 80) })) : (old && old.watch) || [];
+      const data = JSON.stringify({ sub: { endpoint: b.sub.endpoint, keys: b.sub.keys }, shows, watch });
       if (data !== await env.STORE.get("phone")) await env.STORE.put("phone", data);
-      if (b.hello) await push(env, b.sub, { title: "callsheet", body: "Episode alerts are on.", open: "" });
+      if (b.hello) await push(env, b.sub, { title: "callsheet", body: "Alerts are on.", open: "" });
       return reply({ ok: true, shows: shows.length });
     }
     return reply({ error: "not found" }, 404);
   },
   async scheduled(event, env) {
     const at = new Date(event.scheduledTime);
-    // Two cron times cover daylight saving; only the one that lands on HOUR runs
-    if (Number(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "numeric", hourCycle: "h23" }).format(at)) !== HOUR) return;
+    // Runs hourly: 9 AM sends, the other hours look through the watchlist
+    if (Number(new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "numeric", hourCycle: "h23" }).format(at)) !== HOUR) return scan(env);
+    await morning(env);
     await check(env, new Intl.DateTimeFormat("en-CA", { timeZone: ZONE }).format(at));
   }
 };

@@ -11453,7 +11453,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   });
 
   /* ---------- Trakt watchlist, from the ⋯ menu ---------- */
-  /* Titles that didn't fit on Trakt are kept here */
+  /* Titles saved in callsheet are kept here, not on Trakt */
   const LIST_KEY = "callsheet_watchlist";
   const mine = () => get(LIST_KEY) || [];
   const isMine = x => mine().some(i => i.type === x.type && i.tmdb === Number(x.tmdb));
@@ -11465,6 +11465,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     cache.delete("watchlist");
     if (view === "watchlist") load(true);
     note(text);
+    syncAlerts().catch(() => {});
   }
   async function toggleWatchlist(x, on) {
     const body = { [x.type === "tv" ? "shows" : "movies"]: [{ ids: { tmdb: Number(x.tmdb) } }] };
@@ -11474,18 +11475,14 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
         set(LIST_KEY, without());
         return listChanged(x, "Removed from watchlist");
       }
-      let data;
-      try { ({ data } = await api(on ? "/sync/watchlist/remove" : "/sync/watchlist", body)); }
-      catch (e) {
-        /* 420 is Trakt saying the list is full */
-        if (on || e.status !== 420) throw e;
+      /* New saves stay on this phone; Trakt is only told about removing what is already there */
+      if (!on) {
         const d = x.data || {}, film = x.owned && window.reelLibrary.movie(x.owned);
         set(LIST_KEY, without().concat({ type: x.type, tmdb: Number(x.tmdb), title: d.title || d.name || x.title, year: String(d.release_date || d.first_air_date || (film && film.year) || "").slice(0, 4), listed_at: new Date().toISOString() }));
-        return listChanged(x, "Trakt is full, saved in callsheet");
+        return listChanged(x, "Added to watchlist");
       }
-      const missing = data && data.not_found && (data.not_found.movies.length || data.not_found.shows.length);
-      if (missing) return note("Trakt doesn't have this title");
-      listChanged(x, on ? "Removed from watchlist" : "Added to watchlist");
+      await api("/sync/watchlist/remove", body);
+      listChanged(x, "Removed from watchlist");
     } catch (e) { note(e.message); }
   }
 
@@ -11752,7 +11749,19 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     if (res.status === 401) throw new Error("The TMDB_KEY saved on Cloudflare doesn't match the key in callsheet.");
     if (!res.ok) throw new Error(`Alerts couldn't be saved (${res.status}).`);
   }
-  const saveAlerts = (sub, hello) => alertCall("POST", { sub: sub.toJSON(), shows: get("callsheet_alert_shows") || [], hello });
+  /* The watchlist from Trakt and this phone, for streaming alerts. Left out if Trakt can't be read, so the last one is kept */
+  async function watching() {
+    let there = [];
+    if (get(AUTH_KEY)) {
+      try {
+        there = (await allPages("/sync/watchlist")).filter(i => (i.type === "movie" || i.type === "show") && i[i.type].ids.tmdb)
+          .map(i => ({ t: i.type === "show" ? "tv" : "movie", id: i[i.type].ids.tmdb, name: i[i.type].title }));
+      } catch (_) { return undefined; }
+    }
+    const all = mine().map(i => ({ t: i.type, id: i.tmdb, name: i.title })).concat(there);
+    return [...new Map(all.map(w => [w.t + w.id, w])).values()];
+  }
+  const saveAlerts = async (sub, hello) => alertCall("POST", { sub: sub.toJSON(), shows: get("callsheet_alert_shows") || [], watch: await watching(), hello });
   async function syncAlerts() {
     if (!get(ALERT_KEY) || !("serviceWorker" in navigator)) return;
     const reg = await navigator.serviceWorker.getRegistration();
@@ -11762,10 +11771,10 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   async function toggleAlerts() {
     try {
       if (get(ALERT_KEY)) {
-        if (!window.confirm("Turn off new episode alerts?")) return;
+        if (!window.confirm("Turn off alerts?")) return;
         await alertCall("DELETE");
         del(ALERT_KEY);
-        return note("Episode alerts are off");
+        return note("Alerts are off");
       }
       if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) throw new Error("This Home Screen icon can't receive alerts. Export your library, remove the icon, then add callsheet to your Home Screen again.");
       /* Ask first: iPhone only allows it straight after a tap */
@@ -11778,11 +11787,17 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       await saveAlerts(sub, true);
       set(ALERT_KEY, true);
-      note("Episode alerts are on");
+      note("Alerts are on");
     } catch (e) { alert(e.message); }
   }
-  /* Tapping an alert opens that episode */
+  /* Tapping an alert opens that episode or title */
   function openAlert(code) {
+    const [kind, id] = String(code || "").split(".");
+    if ((kind === "movie" || kind === "tv") && Number(id)) {
+      const hit = mine().find(i => i.type === kind && i.tmdb === Number(id));
+      window.reelShowTab("cr");
+      return openSheet({ dataset: { type: kind, tmdb: id }, querySelector: () => ({ textContent: hit ? hit.title : "" }) });
+    }
     const [tmdb, season, episode] = String(code || "").split(".").map(Number);
     if (!tmdb || !season || !episode) return;
     const name = ((get("callsheet_alert_shows") || []).find(s => s.id === tmdb) || {}).name || "Episode";
@@ -11802,7 +11817,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const what = await choose("Menu", "", [
       { value: "key", label: "TMDB key" },
       { value: "backup", label: "Export library backup" },
-      ...(on || get(ALERT_KEY) ? [{ value: "alerts", label: get(ALERT_KEY) ? "Episode alerts · On" : "Episode alerts" }] : []),
+      ...(on || get(ALERT_KEY) ? [{ value: "alerts", label: get(ALERT_KEY) ? "Alerts · On" : "Alerts" }] : []),
       ...(on ? [{ value: "refresh", label: "Refresh Trakt" }, { value: "out", label: "Disconnect Trakt", danger: true }] : [])
     ]);
     if (what === "key") $("openSettingsBtn").click();
