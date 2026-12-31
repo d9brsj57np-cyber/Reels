@@ -8186,6 +8186,12 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
           if (parsed.app === "callsheet" && parsed.rewatch) {
             try { localStorage.setItem("callsheet_rewatch", JSON.stringify(Object.assign(parsed.rewatch, JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}")))); } catch (_) {}
           }
+          if (parsed.app === "callsheet" && Array.isArray(parsed.watchlist)) {
+            try {
+              const all = new Map(parsed.watchlist.concat(JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]")).map(i => [i.type + "/" + i.tmdb, i]));
+              localStorage.setItem("callsheet_watchlist", JSON.stringify([...all.values()]));
+            } catch (_) {}
+          }
           if (Array.isArray(parsed.movies)) return parsed.movies;
           if (Array.isArray(parsed.catalog)) return parsed.catalog;
           if (Array.isArray(parsed.items)) return parsed.items;
@@ -9425,7 +9431,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 
       function exportJson() {
         const today = new Date().toISOString().slice(0, 10);
-        downloadFile(`callsheet-backup-${today}.json`, JSON.stringify({ app: "callsheet", exportedAt: new Date().toISOString(), movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}") }, null, 2), "application/json");
+        downloadFile(`callsheet-backup-${today}.json`, JSON.stringify({ app: "callsheet", exportedAt: new Date().toISOString(), movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}"), watchlist: JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]") }, null, 2), "application/json");
         storageSet(BACKUP_TS_KEY, new Date().toISOString());
         updateBackupLabel();
         byId("backupNudge")?.remove();
@@ -10307,7 +10313,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const res = await fetch(API + path, body ? { method: "POST", headers, body: JSON.stringify(body) } : { headers });
     if (res.status === 401) { del(AUTH_KEY); paint(); throw new Error("Trakt signed you out. Sign in again."); }
     if (res.status === 429) throw new Error("Trakt is busy. Wait a minute, then tap Refresh.");
-    if (!res.ok) throw new Error(`Trakt request failed (${res.status}).`);
+    if (!res.ok) throw Object.assign(new Error(`Trakt request failed (${res.status}).`), { status: res.status });
     return { data: res.status === 204 ? null : await res.json(), pages: Number(res.headers.get("X-Pagination-Page-Count")) || 1 };
   }
 
@@ -10579,10 +10585,12 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     async watchlist() {
       const items = (await allPages("/sync/watchlist")).filter(x => x.type === "movie" || x.type === "show")
         .sort((a, b) => String(b.listed_at).localeCompare(String(a.listed_at)));
-      return items.map(x => {
-        const m = x[x.type];
-        return row(x.type === "show" ? "tv" : "movie", m, `${x.type === "show" ? "Show" : "Movie"}${m.year ? " · " + m.year : ""}`);
-      }).join("") || empty("Your watchlist is empty.");
+      /* Plus what's saved on this phone because Trakt's list was full */
+      const there = new Set(items.map(x => `${x.type === "show" ? "tv" : "movie"}/${x[x.type].ids.tmdb}`));
+      const all = items.map(x => ({ type: x.type === "show" ? "tv" : "movie", media: x[x.type], at: x.listed_at }))
+        .concat((get("callsheet_watchlist") || []).filter(x => !there.has(`${x.type}/${x.tmdb}`)).map(x => ({ type: x.type, media: { title: x.title, year: x.year, ids: { tmdb: x.tmdb } }, at: x.listed_at })))
+        .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      return all.map(x => row(x.type, x.media, `${x.type === "tv" ? "Show" : "Movie"}${x.media.year ? " · " + x.media.year : ""}`)).join("") || empty("Your watchlist is empty.");
     },
     async history() {
       const first = await api("/sync/history?page=1&limit=30");
@@ -11445,18 +11453,39 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   });
 
   /* ---------- Trakt watchlist, from the ⋯ menu ---------- */
-  const listedSet = () => allPages("/sync/watchlist").then(items => new Set(items.filter(i => i[i.type] && i[i.type].ids).map(i => i.type + "/" + i[i.type].ids.tmdb)), () => null);
+  /* Titles that didn't fit on Trakt are kept here */
+  const LIST_KEY = "callsheet_watchlist";
+  const mine = () => get(LIST_KEY) || [];
+  const isMine = x => mine().some(i => i.type === x.type && i.tmdb === Number(x.tmdb));
   const listKey = x => (x.type === "tv" ? "show/" : "movie/") + x.tmdb;
+  const listedSet = () => allPages("/sync/watchlist").then(items => new Set(items.filter(i => i[i.type] && i[i.type].ids).map(i => i.type + "/" + i[i.type].ids.tmdb)), () => new Set())
+    .then(set => { mine().forEach(i => set.add(listKey(i))); return set; });
+  function listChanged(x, text) {
+    x.listed = null;
+    cache.delete("watchlist");
+    if (view === "watchlist") load(true);
+    note(text);
+  }
   async function toggleWatchlist(x, on) {
     const body = { [x.type === "tv" ? "shows" : "movies"]: [{ ids: { tmdb: Number(x.tmdb) } }] };
+    const without = () => mine().filter(i => !(i.type === x.type && i.tmdb === Number(x.tmdb)));
     try {
-      const { data } = await api(on ? "/sync/watchlist/remove" : "/sync/watchlist", body);
+      if (on && isMine(x)) {
+        set(LIST_KEY, without());
+        return listChanged(x, "Removed from watchlist");
+      }
+      let data;
+      try { ({ data } = await api(on ? "/sync/watchlist/remove" : "/sync/watchlist", body)); }
+      catch (e) {
+        /* 420 is Trakt saying the list is full */
+        if (on || e.status !== 420) throw e;
+        const d = x.data || {}, film = x.owned && window.reelLibrary.movie(x.owned);
+        set(LIST_KEY, without().concat({ type: x.type, tmdb: Number(x.tmdb), title: d.title || d.name || x.title, year: String(d.release_date || d.first_air_date || (film && film.year) || "").slice(0, 4), listed_at: new Date().toISOString() }));
+        return listChanged(x, "Trakt is full, saved in callsheet");
+      }
       const missing = data && data.not_found && (data.not_found.movies.length || data.not_found.shows.length);
       if (missing) return note("Trakt doesn't have this title");
-      x.listed = null;
-      cache.delete("watchlist");
-      if (view === "watchlist") load(true);
-      note(on ? "Removed from watchlist" : "Added to watchlist");
+      listChanged(x, on ? "Removed from watchlist" : "Added to watchlist");
     } catch (e) { note(e.message); }
   }
 
