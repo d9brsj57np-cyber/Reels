@@ -3657,6 +3657,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #epSheet #epCast.now::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 3px; border-radius: 3px; background: var(--emerald, #4ade80); box-shadow: 0 0 8px rgba(74, 222, 128, 0.55); transform-origin: left; animation: nowRun var(--dur) linear var(--delay) both; pointer-events: none; }
 /* ---------- line between search and the Trakt tabs ---------- */
 #trRoot #trApp { border-top: 1px solid rgba(74, 222, 128, 0.26); padding-top: 14px; }
+#trRoot #trNow { margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid rgba(74, 222, 128, 0.26); }
+#trRoot #trNow:empty { display: none; }
+#trRoot #trNow .item { margin: 0; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+#trRoot #trNow img { pointer-events: none; }
+#trRoot .item.in-now { display: none; }
 </style>
 </head>
 <body>
@@ -10852,61 +10857,104 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     line.dataset.at = want;
     line.classList.add("now");
   }
-  /* A movie you're checked in to sits at the top of Up Next */
+  /* What you're checked in to sits above the Trakt tabs, whichever tab you're on */
   const asking = new Set();
-  function movieNow(now) {
-    const list = $("trList"), had = list.querySelector(".now-movie");
-    const tmdb = now && now.start && view === "upnext" && now.key.startsWith("movie/") ? Number(now.key.slice(6)) : 0;
-    if (!tmdb || !now.title) {
-      had?.remove();
-      /* Look up its name and poster once, and keep them with the check-in */
-      if (tmdb && !asking.has(now.start)) {
+  const nowBox = document.createElement("div");
+  nowBox.id = "trNow";
+  $("trApp").prepend(nowBox);
+  const rowsNow = now => [...$("trList").querySelectorAll("button[data-ep]")].filter(check => onRow(now, check));
+  const keep = data => localStorage.setItem(CHECKIN_KEY, JSON.stringify(data));
+  /* Its name and poster, looked up once and kept with the check-in */
+  async function describe(now) {
+    const [kind, a, b, c] = now.key.split("/");
+    if (kind === "movie") {
+      const d = await tmdbTitle("movie", Number(a));
+      return { title: d.title, year: String(d.release_date || "").slice(0, 4), runtime: d.runtime || 0, poster: d.poster_path || "" };
+    }
+    const [show, ep] = await Promise.all([tmdbTitle("tv", Number(a)), tmdbEpisode(Number(a), Number(b), Number(c)).catch(() => null)]);
+    return { title: show.name, epName: (ep && ep.name) || "", poster: show.poster_path || "" };
+  }
+  function drawNow(now) {
+    if (now && now.key.startsWith("episode/")) {
+      /* A check-in made before this kept only Trakt's episode number */
+      const open = rowsNow(now)[0]?.closest(".item").querySelector(".open").dataset;
+      if (open && open.tmdb) { now.key = `ep/${open.tmdb}/${open.season}/${open.episode}`; keep(now); }
+    }
+    const usable = now && now.start && !now.key.startsWith("episode/");
+    if (!usable || !now.title) {
+      nowBox.textContent = "";
+      if (usable && !asking.has(now.start)) {
         asking.add(now.start);
-        tmdbTitle("movie", tmdb).then(d => {
+        describe(now).then(info => {
           const c = checkedIn();
           if (!c || c.start !== now.start) return;
-          localStorage.setItem(CHECKIN_KEY, JSON.stringify({ ...c, title: d.title, year: String(d.release_date || "").slice(0, 4), runtime: d.runtime || 0, poster: d.poster_path || "" }));
+          keep({ ...c, ...info });
           paintNow();
         }, () => asking.delete(now.start));
       }
       return false;
     }
-    if (had && had.dataset.at === String(now.start)) return false;
-    had?.remove();
-    const el = document.createElement("div");
-    el.className = "item now-movie";
-    el.dataset.at = now.start;
-    const sub = [now.year, now.runtime ? runtime(now.runtime) : "", `Ends ${clock(now.until)}`].filter(Boolean).join(" · ");
-    el.innerHTML = `<button type="button" class="open" data-type="movie" data-tmdb="${tmdb}"><img class="poster" alt="" ${now.poster ? `src="${IMG}w185${esc(now.poster)}"` : ""}><span class="txt"><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span></span></button><i class="now-bar" role="img" aria-label="Watching now"></i>`;
-    runFor(el.lastElementChild, now);
-    list.prepend(el);
+    if (nowBox.firstElementChild?.dataset.at === String(now.start)) return true;
+    const [kind, tmdb, season, number] = now.key.split("/"), movie = kind === "movie";
+    const sub = (movie ? [now.year, now.runtime ? runtime(now.runtime) : ""] : [`S${Number(season)} · E${Number(number)}`, now.epName])
+      .concat(`Ends ${clock(now.until)}`).filter(Boolean).join(" · ");
+    nowBox.innerHTML = `<div class="item" data-at="${Number(now.start)}"><button type="button" class="open" data-type="${movie ? "movie" : "tv"}" data-tmdb="${Number(tmdb)}"${movie ? "" : ` data-season="${Number(season)}" data-episode="${Number(number)}"`}><img class="poster" alt="" ${now.poster ? `src="${IMG}w185${esc(now.poster)}"` : ""}><span class="txt"><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span></span></button>${movie ? "" : '<button type="button" class="check" data-now aria-label="Finish or cancel check-in">✓</button>'}<i class="now-bar" role="img" aria-label="Watching now"></i></div>`;
+    runFor(nowBox.querySelector(".now-bar"), now);
     return true;
   }
   function paintNow() {
     const now = checkedIn();
     paintSheetNow();
-    let drawn = movieNow(now);
-    $("trList").querySelectorAll("button[data-ep]").forEach(check => {
-      const item = check.closest(".item"), bar = item.querySelector(".now-bar");
-      const want = now && now.start && onRow(now, check) ? String(now.start) : "";
-      if (bar && bar.dataset.at === want) return;
-      bar?.remove();
-      if (!want) return;
-      const el = document.createElement("i");
-      el.className = "now-bar";
-      el.dataset.at = want;
-      el.setAttribute("aria-label", "Watching now");
-      el.setAttribute("role", "img");
-      runFor(el, now);
-      item.appendChild(el);
-      drawn = true;
-    });
-    if (!drawn) return;
-    /* When it ends, Trakt has it in your history: fetch the next episode */
+    const shown = drawNow(now);
+    /* Not listed twice: it leaves Up Next while it's up top */
+    $("trList").querySelectorAll("button[data-ep]").forEach(check => check.closest(".item").classList.toggle("in-now", shown && onRow(now, check)));
     clearTimeout(nowTimer);
+    if (!now || !now.start) return;
+    /* When it ends, Trakt has it in your history: fetch the next episode */
     nowTimer = setTimeout(() => { paintNow(); freshAt = 0; if (view === "upnext" && get(AUTH_KEY)) update(); }, now.until - Date.now() + 60000);
   }
   new MutationObserver(paintNow).observe($("trList"), { childList: true, subtree: true });
+
+  /* Finish early, or cancel: hold the card, or tap its check */
+  async function nowMenu() {
+    const now = checkedIn();
+    if (!now || document.getElementById("reelChoose")) return;
+    const picking = choose(now.title || "Checked in", "", [{ value: "done", label: "Finished, mark watched" }, { value: "cancel", label: "Cancel check-in", danger: true }]);
+    document.getElementById("reelChoose").classList.add("sorting");
+    const what = await picking;
+    const still = checkedIn();
+    if (!what || !still || still.start !== now.start) return;
+    try {
+      const row = rowsNow(now)[0];
+      await cancelCheckin();
+      if (what === "cancel") return note("Check-in cancelled");
+      await finishNow(now, row);
+    } catch (e) { note(e.message); }
+  }
+  async function finishNow(now, row) {
+    const [kind, tmdb, season, number] = now.key.split("/"), watched_at = new Date().toISOString();
+    /* Still in Up Next: mark it there, which brings up the next one with Undo */
+    if (kind !== "movie" && row) return markWatched(row);
+    const r = await api("/sync/history", kind === "movie" ? { movies: [{ ids: { tmdb: Number(tmdb) }, watched_at }] }
+      : { shows: [{ ids: { tmdb: Number(tmdb) }, seasons: [{ number: Number(season), episodes: [{ number: Number(number), watched_at }] }] }] });
+    if (!r.data.added || !(r.data.added.movies || r.data.added.episodes)) throw new Error("Trakt didn't record it.");
+    forgetWatched(); cache.delete("history"); cache.delete("upnext"); changes++; freshAt = 0;
+    note("Added to your Trakt history");
+    if (view === "upnext") update();
+    else if (view === "history") load(true);
+  }
+  let nowHold = 0, nowHeld = false, nowAt = null;
+  const nowStop = () => clearTimeout(nowHold);
+  nowBox.addEventListener("touchstart", e => {
+    nowHeld = false; nowStop();
+    nowAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    nowHold = setTimeout(() => { nowHeld = true; nowMenu(); }, 500);
+  }, { passive: true });
+  nowBox.addEventListener("touchmove", e => { if (nowAt && Math.hypot(e.touches[0].clientX - nowAt.x, e.touches[0].clientY - nowAt.y) > 10) nowStop(); }, { passive: true });
+  nowBox.addEventListener("touchend", e => { nowStop(); if (nowHeld) { e.preventDefault(); nowHeld = false; } });
+  nowBox.addEventListener("touchcancel", nowStop);
+  nowBox.addEventListener("contextmenu", e => { e.preventDefault(); nowStop(); nowMenu(); });
+  nowBox.addEventListener("click", e => { if (e.target.closest("[data-now]")) nowMenu(); });
   /* "Watching now". Returns false if you keep your earlier check-in instead */
   async function watchingNow(body, key, minutes) {
     let res = await trakt("POST", body);
@@ -10967,7 +11015,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 
   /* The check marks in Up Next ask the same question */
   async function askEpisode(button) {
-    const id = Number(button.dataset.ep), key = "episode/" + id;
+    const id = Number(button.dataset.ep), at = button.closest(".item")?.querySelector(".open")?.dataset;
+    const key = at && at.tmdb ? `ep/${at.tmdb}/${at.season}/${at.episode}` : "episode/" + id;
     try {
       if (onRow(checkedIn(), button)) {
         const what = await choose("Checked in", button.dataset.label, [{ value: "cancel", label: "Cancel check-in", danger: true }]);
