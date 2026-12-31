@@ -3648,6 +3648,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #noKeyPrompt #homeKeyInput { flex: 1; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border); background: #000; color: var(--text); font-size: 16px; -webkit-text-security: disc; }
 #noKeyPrompt #homeKeyInput:placeholder-shown { -webkit-text-security: none; }
 #noKeyPrompt #promptAddKeyBtn { flex: none; min-height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--emerald); color: #000; font-size: 13px; font-weight: 700; }
+
+/* ---------- watching now ---------- */
+#trRoot .item { position: relative; overflow: hidden; }
+#trRoot .item .now-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--emerald, #4ade80); transform-origin: left; animation: nowRun linear both; pointer-events: none; }
+@keyframes nowRun { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 </style>
 </head>
 <body>
@@ -10818,7 +10823,39 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const res = await trakt("DELETE");
     if (!res.ok) throw new Error(`Trakt couldn't cancel the check-in (${res.status}).`);
     localStorage.removeItem(CHECKIN_KEY);
+    paintNow();
   }
+  /* A thin line across the Up Next box, filling over the episode's runtime */
+  let nowTimer = 0;
+  const onRow = (now, check) => {
+    const open = check.closest(".item")?.querySelector(".open")?.dataset;
+    return !!now && !!open && (now.key === "episode/" + Number(check.dataset.ep) || now.key === `ep/${open.tmdb}/${open.season}/${open.episode}`);
+  };
+  function paintNow() {
+    const now = checkedIn();
+    let drawn = false;
+    $("trList").querySelectorAll("button[data-ep]").forEach(check => {
+      const item = check.closest(".item"), bar = item.querySelector(".now-bar");
+      const want = now && now.start && onRow(now, check) ? String(now.start) : "";
+      if (bar && bar.dataset.at === want) return;
+      bar?.remove();
+      if (!want) return;
+      const el = document.createElement("i");
+      el.className = "now-bar";
+      el.dataset.at = want;
+      el.setAttribute("aria-label", "Watching now");
+      el.setAttribute("role", "img");
+      el.style.animationDuration = `${(now.until - now.start) / 1000}s`;
+      el.style.animationDelay = `${(now.start - Date.now()) / 1000}s`;
+      item.appendChild(el);
+      drawn = true;
+    });
+    if (!drawn) return;
+    /* When it ends, Trakt has it in your history: fetch the next episode */
+    clearTimeout(nowTimer);
+    nowTimer = setTimeout(() => { paintNow(); freshAt = 0; if (view === "upnext" && get(AUTH_KEY)) update(); }, now.until - Date.now() + 60000);
+  }
+  new MutationObserver(paintNow).observe($("trList"), { childList: true, subtree: true });
   /* "Watching now". Returns false if you keep your earlier check-in instead */
   async function watchingNow(body, key, minutes) {
     let res = await trakt("POST", body);
@@ -10830,8 +10867,9 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       res = await trakt("POST", body);
     }
     if (!res.ok) throw new Error(res.status === 404 ? "Trakt doesn't have this one." : `Trakt couldn't check you in (${res.status}).`);
-    localStorage.setItem(CHECKIN_KEY, JSON.stringify({ key, until: Date.now() + minutes * 60000 }));
+    localStorage.setItem(CHECKIN_KEY, JSON.stringify({ key, start: Date.now(), until: Date.now() + minutes * 60000 }));
     cache.delete("history");
+    paintNow();
     return true;
   }
   const HOW = [{ value: "now", label: "Watching now" }, { value: "done", label: "Just watched" }];
@@ -10880,16 +10918,18 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   async function askEpisode(button) {
     const id = Number(button.dataset.ep), key = "episode/" + id;
     try {
-      if (checkedIn() && checkedIn().key === key) {
+      if (onRow(checkedIn(), button)) {
         const what = await choose("Checked in", button.dataset.label, [{ value: "cancel", label: "Cancel check-in", danger: true }]);
-        if (what) { await cancelCheckin(); message("Check-in cancelled."); }
+        if (what) { await cancelCheckin(); note("Check-in cancelled"); }
         return;
       }
       const how = await choose("Check in on Trakt", button.dataset.label, HOW);
       if (how === "done") return markWatched(button);
-      if (how === "now" && await watchingNow({ episode: { ids: { trakt: id } } }, key, 45)) {
-        freshAt = 0;
-        message("Checked in. Trakt adds it to your history when it ends.");
+      if (how === "now") {
+        /* The line runs for this episode's real length when TMDB knows it */
+        const open = button.closest(".item")?.querySelector(".open")?.dataset;
+        const found = open && open.tmdb ? await within(1500, tmdbEpisode(open.tmdb, open.season, open.episode).catch(() => null)) : null;
+        if (await watchingNow({ episode: { ids: { trakt: id } } }, key, Number(found && found.runtime) || 45)) freshAt = 0;
       }
     } catch (e) { message(e.message); }
   }
@@ -11327,7 +11367,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       }
       const how = await choose("Check in on Trakt", `${x.title} · S${season} · E${number}`, HOW);
       if (how === "now") {
-        const minutes = Number(x.isEpisode && x.data && x.data.runtime) || 45;
+        const found = x.isEpisode ? x.data : await within(1500, tmdbEpisode(x.tmdb, season, number).catch(() => null));
+        const minutes = Number(found && found.runtime) || 45;
         if (await watchingNow({ show: { ids: { tmdb: x.tmdb } }, episode: { season, number } }, `ep/${x.tmdb}/${season}/${number}`, minutes)) {
           forgetWatched(); freshAt = 0;
           note(`Checked in until ${clock(checkedIn().until)}`);
