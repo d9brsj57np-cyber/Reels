@@ -3673,7 +3673,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot #trNow .check { position: absolute; right: 12px; bottom: 14px; background: rgba(0, 0, 0, 0.55); }
 #trRoot #trNow .item .now-bar { position: absolute; inset: 0; width: 100%; height: 100%; background: none; transform: none; transition: none; pointer-events: none; }
 #trRoot #trNow .now-bar path { fill: none; stroke-width: 3; }
-#trRoot #trNow .now-bar .track { stroke: #14532d; }
+#trRoot #trNow .now-bar .track { stroke: #14532d; stroke-width: 1; }
 #trRoot #trNow .now-bar .run { stroke: var(--emerald, #4ade80); stroke-dasharray: calc(var(--p, 0) * var(--len, 0) * 1px) 9999px; transition: stroke-dasharray 1s linear; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); }
 #trRoot #trNow .item .s { color: #d4d4d8; }
 </style>
@@ -10902,9 +10902,13 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   const edge = new ResizeObserver(([entry]) => {
     const item = entry.target, svg = item.querySelector(".now-bar"), w = item.offsetWidth, h = item.offsetHeight;
     if (!svg || !w || !h) return;
-    const a = 1.5, r = 13, right = w - a, mid = h / 2;
-    const half = (y, dir) => `M${a} ${mid}V${y + dir * r}Q${a} ${y} ${a + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + dir * r}V${mid}`;
-    svg.querySelectorAll("path").forEach((path, i) => path.setAttribute("d", i % 2 ? half(h - a, -1) : half(a, 1)));
+    const mid = h / 2;
+    /* a is how far in from the edge the line sits: the thin faint one hugs it */
+    const half = (a, under) => {
+      const r = 14.5 - a, right = w - a, y = under ? h - a : a, dir = under ? -1 : 1;
+      return `M${a} ${mid}V${y + dir * r}Q${a} ${y} ${a + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + dir * r}V${mid}`;
+    };
+    svg.querySelectorAll("path").forEach((path, i) => path.setAttribute("d", half(path.classList.contains("run") ? 1.5 : 0.5, i % 2)));
     svg.style.setProperty("--len", svg.querySelector(".run").getTotalLength());
   });
   function drawNow(now) {
