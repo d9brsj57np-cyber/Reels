@@ -3663,13 +3663,18 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot #trNow img { pointer-events: none; }
 #trRoot .item.in-now { display: none; }
 /* The now playing card fills with forest green as you watch */
-#trRoot #trNow .item { border-color: #14532d; isolation: isolate; }
-#trRoot #trNow .item .now-bar { top: 0; bottom: 0; height: auto; background: #14532d; z-index: -1; }
 #trRoot #trNow .item { display: block; padding: 0; }
 #trRoot #trNow .open { display: block; width: 100%; padding: 0; text-align: left; }
 #trRoot #trNow .still { display: block; width: 100%; aspect-ratio: 2 / 1; object-fit: cover; background: #0f1210; }
-#trRoot #trNow .txt { display: block; position: relative; isolation: isolate; padding: 10px 60px 11px 12px; }
-#trRoot #trNow .check { position: absolute; right: 12px; bottom: 16px; }
+#trRoot #trNow .item { border: 0; background: #0f1210; }
+#trRoot #trNow .txt { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 64px 14px 16px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.88)); text-shadow: 0 1px 3px #000; }
+#trRoot #trNow .t { font-size: 20px; }
+#trRoot #trNow .s { color: #d4d4d8; }
+#trRoot #trNow .check { position: absolute; right: 12px; bottom: 14px; background: rgba(0, 0, 0, 0.55); }
+#trRoot #trNow .item .now-bar { position: absolute; inset: 0; width: 100%; height: 100%; background: none; transform: none; transition: none; pointer-events: none; }
+#trRoot #trNow .now-bar path { fill: none; stroke-width: 3; }
+#trRoot #trNow .now-bar .track { stroke: #14532d; }
+#trRoot #trNow .now-bar .run { stroke: var(--emerald, #4ade80); stroke-dasharray: calc(var(--p, 0) * var(--len, 0) * 1px) 9999px; transition: stroke-dasharray 1s linear; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); }
 #trRoot #trNow .item .s { color: #d4d4d8; }
 </style>
 </head>
@@ -10893,6 +10898,15 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const [show, ep] = await Promise.all([tmdbTitle("tv", Number(a)), tmdbEpisode(Number(a), Number(b), Number(c)).catch(() => null)]);
     return { title: show.name, epName: (ep && ep.name) || "", wide: (ep && ep.still_path) || show.backdrop_path || "" };
   }
+  /* The border is the progress bar: from the middle of the left side, over the top and under the bottom, meeting on the right */
+  const edge = new ResizeObserver(([entry]) => {
+    const item = entry.target, svg = item.querySelector(".now-bar"), w = item.offsetWidth, h = item.offsetHeight;
+    if (!svg || !w || !h) return;
+    const a = 1.5, r = 13, right = w - a, mid = h / 2;
+    const half = (y, dir) => `M${a} ${mid}V${y + dir * r}Q${a} ${y} ${a + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + dir * r}V${mid}`;
+    svg.querySelectorAll("path").forEach((path, i) => path.setAttribute("d", i % 2 ? half(h - a, -1) : half(a, 1)));
+    svg.style.setProperty("--len", svg.querySelector(".run").getTotalLength());
+  });
   function drawNow(now) {
     if (now && now.key.startsWith("episode/")) {
       /* A check-in made before this kept only Trakt's episode number */
@@ -10915,10 +10929,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     }
     if (nowBox.firstElementChild?.dataset.at === String(now.start)) return true;
     const [kind, tmdb, season, number] = now.key.split("/"), movie = kind === "movie";
-    const sub = (movie ? [now.year, now.runtime ? runtime(now.runtime) : ""] : [`S${Number(season)} · E${Number(number)}`, now.epName])
-      .filter(Boolean).join(" · ");
-    nowBox.innerHTML = `<div class="item" data-at="${Number(now.start)}"><button type="button" class="open" data-type="${movie ? "movie" : "tv"}" data-tmdb="${Number(tmdb)}"${movie ? "" : ` data-season="${Number(season)}" data-episode="${Number(number)}"`}>${now.wide ? `<img class="still" alt="" src="${IMG}w780${esc(now.wide)}">` : '<span class="still"></span>'}<span class="txt"><i class="now-bar" role="img" aria-label="Watching now"></i><span class="t">${esc(now.title)}</span><span class="s">${esc(sub)}</span><span class="s left">${esc(leftText(now))}</span></span></button>${movie ? "" : '<button type="button" class="check" data-now aria-label="Finish or cancel check-in">✓</button>'}</div>`;
+    const sub = movie ? "" : [`S${Number(season)} · E${Number(number)}`, now.epName].filter(Boolean).join(" · ");
+    nowBox.innerHTML = `<div class="item" data-at="${Number(now.start)}"><button type="button" class="open" data-type="${movie ? "movie" : "tv"}" data-tmdb="${Number(tmdb)}"${movie ? "" : ` data-season="${Number(season)}" data-episode="${Number(number)}"`}>${now.wide ? `<img class="still" alt="" src="${IMG}w780${esc(now.wide)}">` : '<span class="still"></span>'}<span class="txt"><span class="t">${esc(now.title)}</span>${sub ? `<span class="s">${esc(sub)}</span>` : ""}<span class="s left">${esc(leftText(now))}</span></span></button>${movie ? "" : '<button type="button" class="check" data-now aria-label="Finish or cancel check-in">✓</button>'}<svg class="now-bar" role="img" aria-label="Watching now"><path class="track"/><path class="track"/><path class="run"/><path class="run"/></svg></div>`;
     runFor(nowBox.querySelector(".now-bar"), now);
+    edge.disconnect();
+    edge.observe(nowBox.firstElementChild);
     return true;
   }
   function paintNow() {
