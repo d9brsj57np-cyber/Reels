@@ -3673,8 +3673,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot #trNow .check { position: absolute; right: 12px; bottom: 14px; background: rgba(0, 0, 0, 0.55); }
 #trRoot #trNow .item .now-bar { position: absolute; inset: 0; width: 100%; height: 100%; background: none; transform: none; transition: none; pointer-events: none; }
 #trRoot #trNow .now-bar path { fill: none; stroke-width: 3; }
-#trRoot #trNow .now-bar .track { stroke: #14532d; stroke-width: 1; }
-#trRoot #trNow .now-bar .run { stroke: var(--emerald, #4ade80); stroke-dasharray: calc(var(--p, 0) * var(--len, 0) * 1px) 9999px; transition: stroke-dasharray 1s linear; filter: drop-shadow(0 0 5px rgba(74, 222, 128, 0.8)); }
+#trRoot #trNow .now-bar .track { stroke: var(--border); stroke-width: 1; }
+#trRoot #trNow .now-bar .run { stroke: var(--emerald, #4ade80); stroke-dasharray: 0px 9999px; }
 #trRoot #trNow .item .s { color: #d4d4d8; }
 </style>
 </head>
@@ -10903,14 +10903,24 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const item = entry.target, svg = item.querySelector(".now-bar"), w = item.offsetWidth, h = item.offsetHeight;
     if (!svg || !w || !h) return;
     const mid = h / 2;
-    /* a is how far in from the edge the line sits: the thin faint one hugs it */
+    /* a is how far in from the edge the line sits. True arcs, so it follows the box's rounded corners */
     const half = (a, under) => {
-      const r = 14.5 - a, right = w - a, y = under ? h - a : a, dir = under ? -1 : 1;
-      return `M${a} ${mid}V${y + dir * r}Q${a} ${y} ${a + r} ${y}H${right - r}Q${right} ${y} ${right} ${y + dir * r}V${mid}`;
+      const r = 14 - a, right = w - a, y = under ? h - a : a, dir = under ? -1 : 1, turn = under ? 0 : 1;
+      return `M${a} ${mid}V${y + dir * r}A${r} ${r} 0 0 ${turn} ${a + r} ${y}H${right - r}A${r} ${r} 0 0 ${turn} ${right} ${y + dir * r}V${mid}`;
     };
     svg.querySelectorAll("path").forEach((path, i) => path.setAttribute("d", half(path.classList.contains("run") ? 1.5 : 0.5, i % 2)));
-    svg.style.setProperty("--len", svg.querySelector(".run").getTotalLength());
+    glide(svg);
   });
+  /* The browser moves the bright line itself, so it glides rather than stepping once a second */
+  function glide(svg) {
+    const now = checkedIn();
+    if (!now || !now.start) return;
+    svg.querySelectorAll(".run").forEach(path => {
+      path.getAnimations().forEach(a => a.cancel());
+      const run = path.animate([{ strokeDasharray: "0px 9999px" }, { strokeDasharray: `${path.getTotalLength()}px 9999px` }], { duration: now.until - now.start, fill: "both" });
+      run.currentTime = Date.now() - now.start;
+    });
+  }
   function drawNow(now) {
     if (now && now.key.startsWith("episode/")) {
       /* A check-in made before this kept only Trakt's episode number */
@@ -10955,7 +10965,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     const now = checkedIn();
     if (document.hidden || !now || !now.start) return;
     const bar = nowBox.querySelector(".now-bar"), left = nowBox.querySelector(".left"), line = $("epCast");
-    if (bar) runFor(bar, now);
+    if (bar) {
+      runFor(bar, now);
+      /* Put it back in step if the phone slept */
+      bar.querySelectorAll(".run").forEach(path => path.getAnimations().forEach(a => { if (Math.abs(a.currentTime - (Date.now() - now.start)) > 2000) a.currentTime = Date.now() - now.start; }));
+    }
     if (left) left.textContent = leftText(now);
     if (line && line.classList.contains("now")) runFor(line, now);
   }
