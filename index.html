@@ -6766,10 +6766,19 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       // One entry per title, combining every acting role and crew job
       function mergePersonCredits(creditsData) {
         const byTitle = new Map();
-        const rows = [
+        const every = [
           ...(creditsData.cast || []).map(item => ({ item, isCast: true })),
-          ...(creditsData.crew || []).filter(item => item.job !== 'Thanks').map(item => ({ item, isCast: false })),
+          ...(creditsData.crew || []).map(item => ({ item, isCast: false })),
         ];
+        /* Real work only: no talk, news or reality shows, appearances as themselves, or producer and thanks credits */
+        const work = every.filter(({ item, isCast }) => {
+          if ((item.genre_ids || []).some(g => g === 10763 || g === 10764 || g === 10767)) return false;
+          if (!isCast) return !/producer|thanks|presenter/i.test(item.job || '');
+          const as = String(item.character || '').trim();
+          return !/^(self|himself|herself|themselves)\b|\bself\s*[-–—(\/]|archive (footage|sound)|^(host|presenter|guest host)$/i.test(as);
+        });
+        /* Someone known only for those still gets a list */
+        const rows = work.length ? work : every;
 
         rows.forEach(({ item, isCast }) => {
           const mediaType = item.media_type === 'tv' ? 'tv' : 'movie';
@@ -10913,7 +10922,8 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     /* a is how far in from the edge the line sits. True arcs, so it follows the box's rounded corners */
     const half = (a, under) => {
       const r = 14 - a, right = w - a, y = under ? h - a : a, dir = under ? -1 : 1, turn = under ? 0 : 1;
-      return `M${a} ${mid}V${y + dir * r}A${r} ${r} 0 0 ${turn} ${a + r} ${y}H${right - r}A${r} ${r} 0 0 ${turn} ${right} ${y + dir * r}V${mid}`;
+      /* The halves overlap by a pixel where they meet, so no split shows */
+      return `M${a} ${mid + dir}V${y + dir * r}A${r} ${r} 0 0 ${turn} ${a + r} ${y}H${right - r}A${r} ${r} 0 0 ${turn} ${right} ${y + dir * r}V${mid + dir}`;
     };
     svg.querySelectorAll("path").forEach((path, i) => path.setAttribute("d", half(path.classList.contains("run") ? 1.5 : 0.5, i % 2)));
     glide(svg);
