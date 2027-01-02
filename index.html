@@ -3676,6 +3676,12 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #trRoot #trNow .now-bar .track { stroke: var(--border); stroke-width: 1; }
 #trRoot #trNow .now-bar .run { stroke: var(--emerald, #4ade80); stroke-dasharray: 0px 9999px; }
 #trRoot #trNow .item .s { color: #d4d4d8; }
+
+/* The bookmark sits beside ••• and ✕, drawn the same way */
+#epSheet #epMark, #crRoot #actorModal #actorMarkBtn { position: absolute; top: 6px; right: 73px; width: 30px; height: 40px; min-width: 30px; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border: 0; color: #4ade80; z-index: 4; }
+#epSheet #epMark[hidden] { display: none; }
+#epSheet #epMark svg, #crRoot #actorModal #actorMarkBtn svg { box-sizing: border-box; width: 20px; height: 20px; padding: 4px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(10, 12, 11, 0.42); }
+#epMark[aria-pressed="true"] svg path, #actorMarkBtn[aria-pressed="true"] svg path { fill: currentColor; }
 </style>
 </head>
 <body>
@@ -8210,6 +8216,12 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
               localStorage.setItem("callsheet_watchlist", JSON.stringify([...all.values()]));
             } catch (_) {}
           }
+          if (parsed.app === "callsheet" && Array.isArray(parsed.people)) {
+            try {
+              const all = new Map(parsed.people.concat(JSON.parse(localStorage.getItem("callsheet_people") || "[]")).map(p => [p.id, p]));
+              localStorage.setItem("callsheet_people", JSON.stringify([...all.values()]));
+            } catch (_) {}
+          }
           if (Array.isArray(parsed.movies)) return parsed.movies;
           if (Array.isArray(parsed.catalog)) return parsed.catalog;
           if (Array.isArray(parsed.items)) return parsed.items;
@@ -9451,7 +9463,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       }
 
       function backupData() {
-        return { app: "callsheet", movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}"), watchlist: JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]") };
+        return { app: "callsheet", movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}"), watchlist: JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]"), people: JSON.parse(localStorage.getItem("callsheet_people") || "[]") };
       }
 
       function exportJson() {
@@ -10246,7 +10258,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 <div id="epSheet" hidden>
   <div class="ep-back" data-ep-close></div>
   <div class="ep-panel" role="dialog" aria-modal="true" aria-labelledby="epName">
-    <div class="ep-top"><span class="ep-grab"></span><button type="button" id="epMenu" aria-label="More options" hidden>•••</button><button type="button" class="ep-x" data-ep-close aria-label="Close">✕</button></div>
+    <div class="ep-top"><span class="ep-grab"></span><button type="button" id="epMark" aria-label="Watchlist" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button><button type="button" id="epMenu" aria-label="More options" hidden>•••</button><button type="button" class="ep-x" data-ep-close aria-label="Close">✕</button></div>
     <div class="ep-scroll">
       <div class="ep-hero"><img id="epStill" alt="" hidden><div class="ep-hero-blur" aria-hidden="true"></div></div>
       <div class="ep-show" id="epShow"></div>
@@ -10608,6 +10620,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       }).join("") || empty("Nothing coming up in the next 30 days.");
     },
     async watchlist() {
+      const kind = get("callsheet_wl_filter") || "all";
+      if (kind === "people") {
+        const people = (get("callsheet_people") || []).slice().reverse();
+        return '<div class="sec">People</div>' + (people.map(p => `<div class="item"><button type="button" class="open" data-who="${Number(p.id)}">${p.img ? `<img class="poster" alt="" src="${esc(p.img)}">` : '<span class="poster"></span>'}<span class="txt"><span class="t">${esc(p.name)}</span><span class="s">Person</span></span></button></div>`).join("") || empty("No people saved yet. Tap the bookmark on someone's card."));
+      }
       const items = (await allPages("/sync/watchlist")).filter(x => x.type === "movie" || x.type === "show")
         .sort((a, b) => String(b.listed_at).localeCompare(String(a.listed_at)));
       /* Plus what's saved on this phone because Trakt's list was full */
@@ -10615,7 +10632,9 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       const all = items.map(x => ({ type: x.type === "show" ? "tv" : "movie", media: x[x.type], at: x.listed_at }))
         .concat((get("callsheet_watchlist") || []).filter(x => !there.has(`${x.type}/${x.tmdb}`)).map(x => ({ type: x.type, media: { title: x.title, year: x.year, ids: { tmdb: x.tmdb } }, at: x.listed_at })))
         .sort((a, b) => String(b.at).localeCompare(String(a.at)));
-      return all.map(x => row(x.type, x.media, `${x.type === "tv" ? "Show" : "Movie"}${x.media.year ? " · " + x.media.year : ""}`)).join("") || empty("Your watchlist is empty.");
+      const shown = all.filter(x => kind === "all" || x.type === kind);
+      const head = kind === "all" ? "" : `<div class="sec">${kind === "tv" ? "TV shows" : "Movies"}</div>`;
+      return head + (shown.map(x => row(x.type, x.media, `${x.type === "tv" ? "Show" : "Movie"}${x.media.year ? " · " + x.media.year : ""}`)).join("") || empty(kind === "all" ? "Your watchlist is empty." : `No ${kind === "tv" ? "TV shows" : "movies"} on your watchlist.`));
     },
     async history() {
       const first = await api("/sync/history?page=1&limit=30");
@@ -11521,30 +11540,38 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   const mine = () => get(LIST_KEY) || [];
   const isMine = x => mine().some(i => i.type === x.type && i.tmdb === Number(x.tmdb));
   const listKey = x => (x.type === "tv" ? "show/" : "movie/") + x.tmdb;
-  const listedSet = () => allPages("/sync/watchlist").then(items => new Set(items.filter(i => i[i.type] && i[i.type].ids).map(i => i.type + "/" + i[i.type].ids.tmdb)), () => new Set())
-    .then(set => { mine().forEach(i => set.add(listKey(i))); return set; });
+  /* Trakt's list is asked for once every few minutes, not on every card */
+  let there = null, thereAt = 0;
+  const onTrakt = () => {
+    if (!get(AUTH_KEY)) return Promise.resolve(new Set());
+    if (!there || Date.now() - thereAt > 300000) {
+      thereAt = Date.now();
+      there = allPages("/sync/watchlist").then(items => new Set(items.filter(i => i[i.type] && i[i.type].ids).map(i => i.type + "/" + i[i.type].ids.tmdb)), () => { there = null; return new Set(); });
+    }
+    return there;
+  };
+  const listedSet = () => onTrakt().then(found => { const all = new Set(found); mine().forEach(i => all.add(listKey(i))); return all; });
   function listChanged(x, text) {
     x.listed = null;
+    there = null;
     cache.delete("watchlist");
     if (view === "watchlist") load(true);
     note(text);
+    paintMark();
     syncAlerts().catch(() => {});
   }
   async function toggleWatchlist(x, on) {
     const body = { [x.type === "tv" ? "shows" : "movies"]: [{ ids: { tmdb: Number(x.tmdb) } }] };
     const without = () => mine().filter(i => !(i.type === x.type && i.tmdb === Number(x.tmdb)));
     try {
-      if (on && isMine(x)) {
-        set(LIST_KEY, without());
-        return listChanged(x, "Removed from watchlist");
-      }
-      /* New saves stay on this phone; Trakt is only told about removing what is already there */
+      /* New saves stay on this phone; Trakt is only told about removing */
       if (!on) {
         const d = x.data || {}, film = x.owned && window.reelLibrary.movie(x.owned);
-        set(LIST_KEY, without().concat({ type: x.type, tmdb: Number(x.tmdb), title: d.title || d.name || x.title, year: String(d.release_date || d.first_air_date || (film && film.year) || "").slice(0, 4), listed_at: new Date().toISOString() }));
+        set(LIST_KEY, without().concat({ type: x.type, tmdb: Number(x.tmdb), title: d.title || d.name || x.title || (film && film.title) || "", year: String(d.release_date || d.first_air_date || (film && film.year) || "").slice(0, 4), listed_at: new Date().toISOString() }));
         return listChanged(x, "Added to watchlist");
       }
-      await api("/sync/watchlist/remove", body);
+      set(LIST_KEY, without());
+      if (get(AUTH_KEY)) await api("/sync/watchlist/remove", body);
       listChanged(x, "Removed from watchlist");
     } catch (e) { note(e.message); }
   }
@@ -11714,11 +11741,90 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     }
   };
 
+  /* ---------- the bookmark on movie, show and person cards ---------- */
+  async function paintMark() {
+    const x = sheetFor, mark = $("epMark");
+    const can = !!x && !!x.tmdb && !x.isEpisode && !$("epMenu").hidden;
+    mark.hidden = !can;
+    if (!can) return;
+    mark.setAttribute("aria-pressed", String(isMine(x)));
+    const all = await listedSet();
+    if (sheetFor === x) mark.setAttribute("aria-pressed", String(all.has(listKey(x))));
+  }
+  new MutationObserver(paintMark).observe($("epMenu"), { attributes: true, attributeFilter: ["hidden"] });
+  async function tapMark() {
+    const x = sheetFor;
+    if (x) toggleWatchlist(x, (await listedSet()).has(listKey(x)));
+  }
+
+  const PEOPLE_KEY = "callsheet_people";
+  const people = () => get(PEOPLE_KEY) || [];
+  const personNow = () => Number((location.hash.match(/^#\/person\/(\d+)/) || [])[1]) || 0;
+  const personMark = document.createElement("button");
+  personMark.type = "button";
+  personMark.id = "actorMarkBtn";
+  personMark.setAttribute("aria-label", "Watchlist");
+  personMark.innerHTML = $("epMark").innerHTML;
+  $("actorMenuWrapper").before(personMark);
+  function paintPerson() {
+    const on = String(people().some(p => p.id === personNow()));
+    if (personMark.getAttribute("aria-pressed") !== on) personMark.setAttribute("aria-pressed", on);
+  }
+  new MutationObserver(paintPerson).observe($("actorModalName"), { childList: true });
+  window.addEventListener("popstate", () => setTimeout(paintPerson, 0));
+  personMark.addEventListener("click", () => {
+    const id = personNow();
+    if (!id) return;
+    const had = people().some(p => p.id === id), img = $("actorModalImg");
+    set(PEOPLE_KEY, had ? people().filter(p => p.id !== id)
+      : people().concat({ id, name: $("actorModalName").textContent, img: img.classList.contains("hidden") ? "" : img.getAttribute("src") }));
+    paintPerson();
+    cache.delete("watchlist");
+    if (view === "watchlist") load(true);
+    note(had ? "Removed from watchlist" : "Added to People");
+  });
+  $("trList").addEventListener("click", e => {
+    const who = e.target.closest("[data-who]");
+    if (!who) return;
+    e.stopPropagation();
+    const p = people().find(q => q.id === Number(who.dataset.who));
+    if (p) openActor({ id: p.id, name: p.name, profile_path: (String(p.img).match(/\/[^/]+$/) || [null])[0] });
+  }, true);
+
+  /* ---------- hold Watchlist to choose what it shows ---------- */
+  const WL_KEY = "callsheet_wl_filter";
+  const KINDS = [{ value: "all", label: "Movies and TV" }, { value: "movie", label: "Movies" }, { value: "tv", label: "TV shows" }, { value: "people", label: "People" }];
+  const wlTab = document.querySelector('[data-view="watchlist"]');
+  async function kindMenu() {
+    if (document.getElementById("reelChoose")) return;
+    const now = get(WL_KEY) || "all";
+    const picking = choose("Show in Watchlist", "", KINDS);
+    const box = document.getElementById("reelChoose");
+    box.classList.add("sorting");
+    box.querySelector(`[data-pick="${KINDS.findIndex(k => k.value === now)}"]`).classList.add("on");
+    const pick = await picking;
+    if (pick === null) return;
+    set(WL_KEY, pick);
+    cache.delete("watchlist");
+    if (view !== "watchlist") wlTab.click(); else load(true);
+  }
+  let kindTimer = 0, kindHeld = false, kindAt = null;
+  const kindStop = () => clearTimeout(kindTimer);
+  wlTab.addEventListener("touchstart", e => {
+    kindHeld = false; kindStop();
+    kindAt = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    kindTimer = setTimeout(() => { kindHeld = true; kindMenu(); }, 500);
+  }, { passive: true });
+  wlTab.addEventListener("touchmove", e => { if (kindAt && Math.hypot(e.touches[0].clientX - kindAt.x, e.touches[0].clientY - kindAt.y) > 10) kindStop(); }, { passive: true });
+  wlTab.addEventListener("touchend", e => { kindStop(); if (kindHeld) { e.preventDefault(); kindHeld = false; } });
+  wlTab.addEventListener("touchcancel", kindStop);
+  wlTab.addEventListener("contextmenu", e => { e.preventDefault(); kindStop(); kindMenu(); });
+
   let menuBusy = false;
   async function cardMenu() {
     const x = sheetFor;
     if (!x || menuBusy || document.getElementById("reelChoose")) return;
-    const canList = x.tmdb && !x.isEpisode && get(AUTH_KEY);
+    const canList = x.tmdb && !x.isEpisode;
     let onList = false;
     if (canList) {
       menuBusy = true;
@@ -11781,6 +11887,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     if (hit("#epWatch")) return toggleWatch();
     if (hit("#epWhere")) return showWhere();
     if (hit("#epMenu")) return cardMenu();
+    if (hit("#epMark")) return tapMark();
     if (hit(".ep-showall")) { x.all = true; return drawCast(); }
     if (hit(".ep-awards-head")) { const a = $("epMore").querySelector("#epAwards"); a.hidden = !a.hidden; return; }
     let el;
