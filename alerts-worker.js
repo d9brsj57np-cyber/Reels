@@ -111,6 +111,18 @@ export default {
     if (!env.TMDB_KEY) return reply({ error: "setup" }, 503);
     if (request.headers.get("Authorization") !== `Bearer ${clean(env.TMDB_KEY)}`) return reply({ error: "key" }, 401);
     if (request.method === "DELETE") { await env.STORE.delete("phone"); return reply({ ok: true }); }
+    if (path === "/backup") {
+      if (request.method === "GET") {
+        const saved = await env.STORE.get("backup");
+        return saved ? new Response(saved, { headers: { ...cors, "Content-Type": "application/json" } }) : reply({ error: "none" }, 404);
+      }
+      const text = await request.text();
+      let movies = 0;
+      try { movies = JSON.parse(text).movies.length; } catch {}
+      if (request.method !== "POST" || !movies || text.length > 20000000) return reply({ error: "backup" }, 400);
+      await env.STORE.put("backup", text);
+      return reply({ ok: true, movies });
+    }
     if (path === "/phone" && request.method === "POST") {
       const b = await request.json().catch(() => null);
       let host = "";

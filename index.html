@@ -9131,6 +9131,9 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
           scrollToMovieResults();
         },
         backup: () => exportJson(),
+        /* Nothing to hand over until the library has been read */
+        snapshot: () => canSave ? backupData() : null,
+        restore: text => handleImportJson(new Blob([text])),
       });
 
       function openDetail(id) {
@@ -9438,9 +9441,13 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
+      function backupData() {
+        return { app: "callsheet", movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}"), watchlist: JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]") };
+      }
+
       function exportJson() {
         const today = new Date().toISOString().slice(0, 10);
-        downloadFile(`callsheet-backup-${today}.json`, JSON.stringify({ app: "callsheet", exportedAt: new Date().toISOString(), movies, rewatch: JSON.parse(localStorage.getItem("callsheet_rewatch") || "{}"), watchlist: JSON.parse(localStorage.getItem("callsheet_watchlist") || "[]") }, null, 2), "application/json");
+        downloadFile(`callsheet-backup-${today}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), ...backupData() }, null, 2), "application/json");
         storageSet(BACKUP_TS_KEY, new Date().toISOString());
         updateBackupLabel();
         byId("backupNudge")?.remove();
@@ -11857,17 +11864,78 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     window.addEventListener("load", () => setTimeout(() => openAlert(asked), 300));
   }
 
+  /* ---------- automatic backup to your Cloudflare ---------- */
+  const COPY_KEY = "callsheet_autobackup";
+  async function copyCall(method, body) {
+    const res = await fetch(ALERT_URL + "/backup", { method, headers: { Authorization: `Bearer ${tmdbKey()}` }, body });
+    if (res.status === 404 && method === "GET") return null;
+    if (res.status === 401) throw new Error("The TMDB_KEY saved on Cloudflare doesn't match the key in callsheet.");
+    if (!res.ok) throw new Error(`The backup didn't work (${res.status}).`);
+    return res.text();
+  }
+  const print = text => { let h = 0; for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0; return `${text.length}.${h}`; };
+  let copying = false;
+  async function autoBackup() {
+    const state = get(COPY_KEY), data = window.reelLibrary.snapshot?.();
+    /* An empty library never replaces a saved copy */
+    if (!state || copying || !data || !data.movies.length) return;
+    const text = JSON.stringify(data), mark = print(text);
+    if (mark === state.mark) return;
+    copying = true;
+    try { await copyCall("POST", text); if (get(COPY_KEY)) set(COPY_KEY, { mark, at: Date.now() }); }
+    catch (_) { /* tried again shortly; the menu shows when it last worked */ }
+    copying = false;
+  }
+  setInterval(() => { if (!document.hidden) autoBackup(); }, 60000);
+  document.addEventListener("visibilitychange", autoBackup);
+  setTimeout(autoBackup, 5000);
+  const copyLabel = () => {
+    const state = get(COPY_KEY);
+    if (!state) return "Back up automatically";
+    return state.at ? `Backup · On · ${new Date(state.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "Backup · On";
+  };
+  async function restoreBackup() {
+    try {
+      const text = await copyCall("GET");
+      if (!text) return alert("There's no saved backup yet.");
+      const count = JSON.parse(text).movies.length;
+      if (window.confirm(`Restore ${count} movies from your backup?`)) await window.reelLibrary.restore(text);
+    } catch (e) { alert(e.message); }
+  }
+  async function toggleBackup() {
+    try {
+      if (get(COPY_KEY)) {
+        if (window.confirm("Turn off automatic backup? The saved copy is kept.")) del(COPY_KEY);
+        return;
+      }
+      const data = window.reelLibrary.snapshot(), text = await copyCall("GET");
+      const saved = text ? JSON.parse(text).movies.length : 0, here = data ? data.movies.length : 0;
+      /* A new or emptied phone shouldn't write over a saved copy without asking */
+      if (saved && saved !== here) {
+        if (window.confirm(`Your backup has ${saved} movies and this phone has ${here}. Restore the backup?`)) await window.reelLibrary.restore(text);
+        else if (!window.confirm("Replace the backup with what's on this phone?")) return;
+      }
+      set(COPY_KEY, { mark: "", at: 0 });
+      await autoBackup();
+      note(get(COPY_KEY).at ? "Backed up. It'll stay up to date" : "Automatic backup is on");
+    } catch (e) { alert(e.message); }
+  }
+
   /* ---------- menu on the Home header ---------- */
   $("homeMenuBtn").addEventListener("click", async () => {
     const on = !!get(AUTH_KEY);
     const what = await choose("Menu", "", [
       { value: "key", label: "TMDB key" },
+      { value: "auto", label: copyLabel() },
+      { value: "restore", label: "Restore from backup" },
       { value: "backup", label: "Export library backup" },
       ...(on || get(ALERT_KEY) ? [{ value: "alerts", label: get(ALERT_KEY) ? "Alerts · On" : "Alerts" }] : []),
       ...(on ? [{ value: "refresh", label: "Refresh Trakt" }, { value: "out", label: "Disconnect Trakt", danger: true }] : [])
     ]);
     if (what === "key") $("openSettingsBtn").click();
     if (what === "backup") window.reelLibrary.backup();
+    if (what === "auto") toggleBackup();
+    if (what === "restore") restoreBackup();
     if (what === "alerts") toggleAlerts();
     if (what === "refresh") $("trRefresh").click();
     if (what === "out") $("trSignOut").click();
