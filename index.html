@@ -3682,6 +3682,26 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 #epSheet #epMark[hidden] { display: none; }
 #epSheet #epMark svg, #crRoot #actorModal #actorMarkBtn svg { box-sizing: border-box; width: 20px; height: 20px; padding: 4px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(10, 12, 11, 0.42); }
 #epMark[aria-pressed="true"] svg path, #actorMarkBtn[aria-pressed="true"] svg path { fill: currentColor; }
+
+/* ---------- Discover ---------- */
+#discRoot { max-width: 640px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px); color: #fff; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; }
+#discRoot[hidden] { display: none; }
+#discLogo { display: flex; align-items: center; min-height: 40px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid #0c2d1a; }
+#discRoot button { font: inherit; color: inherit; cursor: pointer; }
+#discRoot .disc-pills { display: flex; gap: 8px; }
+#discRoot .disc-pills button, #discRoot .disc-chips button { flex: 1; padding: 10px; border-radius: 99px; border: 1px solid #0c2d1a; background: #0a0a0a; color: #a1a1aa; font-size: 13px; font-weight: 700; }
+#discRoot .disc-chips { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 10px; scrollbar-width: none; }
+#discRoot .disc-chips button { flex: none; padding: 6px 12px; font-size: 12px; }
+#discRoot .disc-pills button.on, #discRoot .disc-chips button.on { background: #4ade80; border-color: #4ade80; color: #000; }
+#discRoot h3 { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 10px; font-size: 15px; font-weight: 800; }
+#discRoot h3 button { background: none; border: 0; padding: 4px 0; font-size: 12px; font-weight: 700; color: #4ade80; }
+#discRoot .disc-row { display: flex; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+#discRoot .disc-row.all { display: grid; grid-template-columns: repeat(3, 1fr); }
+#discRoot .disc-item { flex: 0 0 29%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
+#discRoot .disc-item img, #discRoot .disc-item i { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 12px; border: 1px solid #0c2d1a; background: #0f1210; }
+#discRoot .disc-item b { display: block; margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#discRoot .disc-item span { display: block; font-size: 11px; color: #a1a1aa; }
+#discRoot .disc-note { font-size: 13px; color: #71717a; padding: 6px 0; }
 </style>
 </head>
 <body>
@@ -4832,14 +4852,15 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
 
   <nav class="tabbar" role="tablist" aria-label="Sections">
     <button type="button" role="tab" id="tabCr" aria-selected="true">Home</button>
+    <button type="button" role="tab" id="tabDisc" aria-selected="false">Discover</button>
     <button type="button" role="tab" id="tabLib" aria-selected="false">Library</button>
   </nav>
 
   <script>
     (() => {
       "use strict";
-      const tabs = { lib: ["libRoot", "tabLib"], cr: ["crRoot", "tabCr"] };
-      const scroll = { cr: 0, lib: 0 };
+      const tabs = { lib: ["libRoot", "tabLib"], cr: ["crRoot", "tabCr"], disc: ["discRoot", "tabDisc"] };
+      const scroll = { cr: 0, lib: 0, disc: 0 };
       let current = "cr";
       const $ = id => document.getElementById(id);
       function show(name) {
@@ -4860,6 +4881,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
       window.reelShowTab = show;
       $("tabLib").addEventListener("click", () => show("lib"));
       $("tabCr").addEventListener("click", () => show("cr"));
+      $("tabDisc").addEventListener("click", () => show("disc"));
       /* Swiping back through cast pages shows the Credits tab */
       window.addEventListener("popstate", () => show("cr"));
       if (/^#\/(movie|tv|person)\//.test(location.hash)) show("cr");
@@ -10274,6 +10296,11 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     </div>
   </div>
 </div>
+<div id="discRoot" hidden>
+  <div id="discLogo"></div>
+  <div class="disc-pills"><button type="button" data-kind="movie" class="on">Movies</button><button type="button" data-kind="tv">TV shows</button></div>
+  <div id="discRows"></div>
+</div>
 <script>
 (() => {
   "use strict";
@@ -11455,7 +11482,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   const rowFor = (data, title) => ({ dataset: data, querySelector: () => ({ textContent: title }) });
 
   function openActor(a) {
-    if (window.reelLibrary && window.reelLibrary.onLibraryTab()) window.reelShowTab("cr");
+    if ((window.reelLibrary && window.reelLibrary.onLibraryTab()) || !$("discRoot").hidden) window.reelShowTab("cr");
     if (location.hash.startsWith("#/person/")) {
       const same = location.hash === `#/person/${a.id}`;
       closeSheet();
@@ -12044,6 +12071,137 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
     } catch (e) { alert(e.message); }
   }
 
+  /* ---------- Discover ---------- */
+  const SERVICES = [
+    { name: "Netflix", nets: [213], match: /^netflix$/i, studios: ["Netflix"] },
+    { name: "HBO Max", nets: [49, 3186], match: /^(hbo|hbo max|max)$/i, studios: ["HBO Films", "HBO Max"] },
+    { name: "AMC+", nets: [4661, 2949], match: /^(amc\+|shudder)$/i, studios: ["Shudder"] },
+    { name: "MGM+", nets: [6219], match: /^mgm\+$/i, studios: ["MGM+"] },
+    { name: "Peacock", nets: [3353], match: /^peacock$/i, studios: ["Peacock"] }
+  ];
+  let discKind = "movie", discService = "All";
+  const discCache = new Map();
+  async function tmdbGet(path) {
+    const key = tmdbKey(), bearer = key.startsWith("eyJ") || key.length > 50 || key.includes(".");
+    const res = await fetch(`https://api.themoviedb.org/3${path}${bearer ? "" : (path.includes("?") ? "&" : "?") + "api_key=" + encodeURIComponent(key)}`, bearer ? { headers: { Authorization: `Bearer ${key}` } } : {});
+    if (!res.ok) throw new Error("TMDB didn't answer.");
+    return res.json();
+  }
+  /* Asked for once, then kept for six hours */
+  function kept(id, make) {
+    const hit = discCache.get(id);
+    if (hit && Date.now() - hit.at < 216e5) return hit.value;
+    const value = make().catch(e => { discCache.delete(id); throw e; });
+    discCache.set(id, { at: Date.now(), value });
+    return value;
+  }
+  const isoDay = offset => new Intl.DateTimeFormat("en-CA").format(new Date(Date.now() + offset * 864e5));
+  const entry = (kind, d, sub) => ({ id: d.id, title: d.title || d.name || "", poster: d.poster_path || "", date: d.release_date || d.first_air_date || "", sub: sub === undefined ? String(d.release_date || d.first_air_date || "").slice(0, 4) : sub });
+  /* Trakt picks for you; if it won't, TMDB suggests from the last thing you watched */
+  async function recommended(kind) {
+    const plural = kind === "tv" ? "shows" : "movies", one = kind === "tv" ? "show" : "movie";
+    if (!get(AUTH_KEY)) return { title: "Recommended for you", items: [], note: "Connect Trakt on Home to get recommendations." };
+    try {
+      const { data } = await api(`/recommendations/${plural}?limit=20&ignore_collected=false&ignore_watchlisted=false`);
+      const found = await Promise.all(data.map(m => (m[one] || m).ids.tmdb).filter(Boolean).map(id => tmdbGet(`/${kind}/${id}`).then(d => entry(kind, d), () => null)));
+      if (found.filter(Boolean).length) return { title: "Recommended for you", items: found.filter(Boolean) };
+    } catch (_) {}
+    const { data } = await api(`/sync/history/${plural}?limit=1`);
+    const last = data[0] && data[0][one];
+    if (!last || !last.ids.tmdb) return { title: "Recommended for you", items: [], note: "Watch something and suggestions will show up here." };
+    const d = await tmdbGet(`/${kind}/${last.ids.tmdb}/recommendations`);
+    return { title: `Because you watched ${last.title}`, items: d.results.map(x => entry(kind, x)) };
+  }
+  const trending = async kind => ({ title: "Trending this week", items: (await tmdbGet(`/trending/${kind}/week`)).results.map(d => entry(kind, d)) });
+  async function soon(kind) {
+    const path = kind === "movie"
+      ? `/discover/movie?region=US&with_release_type=2%7C3&release_date.gte=${isoDay(1)}&release_date.lte=${isoDay(200)}&sort_by=popularity.desc`
+      : `/discover/tv?first_air_date.gte=${isoDay(1)}&first_air_date.lte=${isoDay(200)}&with_original_language=en&sort_by=popularity.desc`;
+    const items = (await tmdbGet(path)).results.map(d => entry(kind, d)).filter(x => x.date >= isoDay(1)).sort((a, b) => a.date.localeCompare(b.date));
+    items.forEach(x => { x.sub = new Date(x.date + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" }); });
+    return { title: "Coming soon", items };
+  }
+  /* The maker's number is confirmed by name before it is trusted */
+  async function makers(kind, s) {
+    if (kind === "tv") {
+      const ids = await Promise.all(s.nets.map(id => tmdbGet(`/network/${id}`).then(n => s.match.test(n.name) ? id : 0, () => 0)));
+      return ids.filter(Boolean).join("%7C");
+    }
+    const ids = await Promise.all(s.studios.map(name => tmdbGet(`/search/company?query=${encodeURIComponent(name)}`)
+      .then(d => (d.results.find(c => c.name.toLowerCase() === name.toLowerCase() && (!c.origin_country || c.origin_country === "US")) || {}).id, () => 0)));
+    return ids.filter(Boolean).join("%7C");
+  }
+  const originalsOf = (kind, s) => kept(`orig/${kind}/${s.name}`, async () => {
+    const ids = await makers(kind, s);
+    if (!ids) return [];
+    const date = kind === "tv" ? "first_air_date" : "primary_release_date";
+    const d = await tmdbGet(`/discover/${kind}?${kind === "tv" ? "with_networks" : "with_companies"}=${ids}&${date}.lte=${isoDay(0)}&vote_count.gte=1&sort_by=${date}.desc`);
+    return d.results.filter(x => x.poster_path).map(x => entry(kind, x, s.name));
+  });
+  async function originals(kind, service) {
+    const wanted = SERVICES.filter(s => service === "All" || s.name === service);
+    const lists = await Promise.all(wanted.map(s => originalsOf(kind, s).catch(() => [])));
+    const items = lists.flatMap(l => service === "All" ? l.slice(0, 6) : l).sort((a, b) => b.date.localeCompare(a.date));
+    return { title: "Originals on your services", items };
+  }
+  const tile = (kind, x) => `<button type="button" class="disc-item" data-type="${kind}" data-tmdb="${Number(x.id)}" data-title="${esc(x.title)}">${x.poster ? `<img alt="" loading="lazy" src="${IMG}w342${esc(x.poster)}">` : "<i></i>"}<b>${esc(x.title)}</b><span>${esc(x.sub)}</span></button>`;
+  function fillRow(box, kind, row) {
+    const open = box.querySelector(".disc-row.all");
+    box.querySelector("h3 span").textContent = row.title;
+    const list = box.querySelector(".disc-row");
+    list.innerHTML = row.items.map(x => tile(kind, x)).join("") || `<div class="disc-note">${esc(row.note || "Nothing to show right now.")}</div>`;
+    list.classList.toggle("all", !!open);
+    list.scrollLeft = 0;
+  }
+  function loadRow(box, kind, work) {
+    const want = box.dataset.want = String(Math.random());
+    work.then(row => { if (box.dataset.want === want) fillRow(box, kind, row); }, () => { if (box.dataset.want === want) box.querySelector(".disc-row").innerHTML = '<div class="disc-note">Couldn\'t load this. Open Discover again to retry.</div>'; });
+  }
+  function drawDiscover() {
+    const kind = discKind, rows = $("discRows");
+    if (!tmdbKey()) { rows.innerHTML = '<div class="disc-note">Add your TMDB key on Home first.</div>'; return; }
+    const chips = `<div class="disc-chips">${["All", ...SERVICES.map(s => s.name)].map(n => `<button type="button" data-service="${esc(n)}"${n === discService ? ' class="on"' : ""}>${esc(n)}</button>`).join("")}</div>`;
+    const shell = (title, extra) => `<section><h3><span>${title}</span><button type="button" data-all>See all</button></h3>${extra || ""}<div class="disc-row"><div class="disc-note">Loading…</div></div></section>`;
+    rows.innerHTML = shell("Recommended for you") + shell("Trending this week") + shell("Coming soon") + shell("Originals on your services", chips);
+    const boxes = rows.querySelectorAll("section");
+    loadRow(boxes[0], kind, kept(`rec/${kind}/${get(AUTH_KEY) ? 1 : 0}`, () => recommended(kind)));
+    loadRow(boxes[1], kind, kept(`trend/${kind}`, () => trending(kind)));
+    loadRow(boxes[2], kind, kept(`soon/${kind}`, () => soon(kind)));
+    loadRow(boxes[3], kind, originals(kind, discService));
+  }
+  $("tabDisc").addEventListener("click", () => {
+    if (!$("discLogo").firstElementChild) {
+      /* The same mark and wordmark as Home */
+      [[$("headerLogoSlot").querySelector("img"), 40], [$("crWord"), 23]].forEach(([from, height]) => {
+        if (!from) return;
+        const img = document.createElement("img");
+        img.src = from.src; img.alt = height === 23 ? "callsheet" : ""; img.style.cssText = `height:${height}px;width:auto;margin-right:10px`;
+        $("discLogo").append(img);
+      });
+    }
+    drawDiscover();
+  });
+  $("discRoot").addEventListener("click", e => {
+    const hit = s => e.target.closest(s);
+    let el;
+    if ((el = hit("[data-kind]"))) {
+      discKind = el.dataset.kind;
+      $("discRoot").querySelectorAll("[data-kind]").forEach(b => b.classList.toggle("on", b === el));
+      return drawDiscover();
+    }
+    if ((el = hit("[data-service]"))) {
+      discService = el.dataset.service;
+      el.parentNode.querySelectorAll("button").forEach(b => b.classList.toggle("on", b === el));
+      return loadRow(el.closest("section"), discKind, originals(discKind, discService));
+    }
+    if ((el = hit("[data-all]"))) {
+      const all = el.closest("section").querySelector(".disc-row").classList.toggle("all");
+      el.textContent = all ? "Show less" : "See all";
+      return;
+    }
+    if ((el = hit(".disc-item"))) openSheet(rowFor({ type: el.dataset.type, tmdb: el.dataset.tmdb }, el.dataset.title));
+  });
+
   /* ---------- menu on the Home header ---------- */
   $("homeMenuBtn").addEventListener("click", async () => {
     const on = !!get(AUTH_KEY);
@@ -12135,7 +12293,7 @@ html.peek-lib #crRoot > :not(.sheet-overlay) { display: none !important; }
   document.addEventListener("click", () => {
     if (!$("epSheet").hidden || location.hash.startsWith("#/person/")) return;
     const lib = window.reelLibrary && window.reelLibrary.onLibraryTab();
-    origin = { tab: lib ? "lib" : "cr", y: window.scrollY };
+    origin = { tab: lib ? "lib" : $("discRoot").hidden ? "cr" : "disc", y: window.scrollY };
   }, true);
   function goOrigin() {
     const { tab, y } = origin;
